@@ -182,7 +182,7 @@ async def test_force_power_is_checked_against_the_mode_on_the_device() -> None:
 async def test_force_power_above_limit_is_rejected_when_device_cannot_be_read() -> None:
     entry = make_entry({"remote_control": FORCE_CHARGE})
     entry.runtime_data.coordinator.last_update_success = False
-    number = ForcePowerNumber(entry, {}, FORCE_POWER_NUMBER_DESCRIPTION)
+    number = ForcePowerNumber(entry, {}, FORCE_POWER_NUMBER_ENTITY_DESCRIPTIONN)
 
     with pytest.raises(ServiceValidationError):
         await number.async_set_native_value(1210)
