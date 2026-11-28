@@ -1,4 +1,3 @@
-
 """Tests for the discharge power limit."""
 
 from unittest.mock import AsyncMock
