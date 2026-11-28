@@ -1,3 +1,4 @@
+
 """Tests for the discharge power limit on the number and select entities."""
 
 import asyncio
@@ -67,7 +68,7 @@ def description(key: str):
 
 def test_static_maximums() -> None:
     assert description("grid_export_power_limit").native_max_value == 800
-    assert description("remote_active_power").native_max_value == 800
+    assert description("remote_active_power").native_max_value == 1200
 
 
 async def test_grid_export_power_limit_rejects_more_than_800() -> None:
@@ -76,20 +77,33 @@ async def test_grid_export_power_limit_rejects_more_than_800() -> None:
 
     with pytest.raises(ServiceValidationError):
         await number.async_set_native_value(1200)
+
     entry.runtime_data.hub.async_write_registers.assert_not_awaited()
 
     await number.async_set_native_value(800)
+
     entry.runtime_data.hub.async_write_registers.assert_awaited_once_with(
         REGISTERS["grid_export_power_limit"]["address"], [0, 800]
     )
 
 
-async def test_remote_active_power_magnitude_limited_while_discharging() -> None:
+async def test_remote_active_power_accepts_1200_while_discharging() -> None:
+    entry = make_entry({"remote_control": FORCE_DISCHARGE})
+    number = SolakonNumber(entry, {}, description("remote_active_power"))
+
+    await number.async_set_native_value(1200)
+    await number.async_set_native_value(-1200)
+
+    assert entry.runtime_data.hub.async_write_registers.await_count == 2
+
+
+async def test_remote_active_power_rejects_more_than_1200_while_discharging() -> None:
     entry = make_entry({"remote_control": FORCE_DISCHARGE})
     number = SolakonNumber(entry, {}, description("remote_active_power"))
 
     with pytest.raises(ServiceValidationError):
-        await number.async_set_native_value(-1200)
+        await number.async_set_native_value(-1201)
+
     entry.runtime_data.hub.async_write_registers.assert_not_awaited()
 
 
@@ -104,7 +118,12 @@ async def test_remote_active_power_charging_still_allowed() -> None:
 
 @pytest.mark.parametrize(
     ("remote_control", "maximum"),
-    [(FORCE_DISCHARGE, 800), (FORCE_CHARGE, 1200), (0, 1200), (None, 800)],
+    [
+        (FORCE_DISCHARGE, 1200),
+        (FORCE_CHARGE, 1200),
+        (0, 1200),
+        (None, 1200),
+    ],
 )
 def test_force_power_maximum_follows_mode(
     remote_control: int | None, maximum: int
@@ -116,21 +135,28 @@ def test_force_power_maximum_follows_mode(
     assert number.max_value == maximum
 
 
-async def test_force_power_rejects_more_than_800_while_discharging() -> None:
+async def test_force_power_accepts_1200_while_discharging() -> None:
+    entry = make_entry({"remote_control": FORCE_DISCHARGE})
+    number = ForcePowerNumber(entry, {}, FORCE_POWER_NUMBER_ENTITY_DESCRIPTION)
+
+    await number.async_set_native_value(1200)
+
+    assert [
+        c.args for c in entry.runtime_data.hub.async_write_registers.await_args_list
+    ] == [
+        (ACTIVE, [0, 1200]),
+        (REACTIVE, [0, 1200]),
+    ]
+
+
+async def test_force_power_rejects_more_than_1200_while_discharging() -> None:
     entry = make_entry({"remote_control": FORCE_DISCHARGE})
     number = ForcePowerNumber(entry, {}, FORCE_POWER_NUMBER_ENTITY_DESCRIPTION)
 
     with pytest.raises(ServiceValidationError):
-        await number.async_set_native_value(1200)
-    entry.runtime_data.hub.async_write_registers.assert_not_awaited()
+        await number.async_set_native_value(1210)
 
-    await number.async_set_native_value(800)
-    assert [
-        c.args for c in entry.runtime_data.hub.async_write_registers.await_args_list
-    ] == [
-        (ACTIVE, [0, 800]),
-        (REACTIVE, [0, 800]),
-    ]
+    entry.runtime_data.hub.async_write_registers.assert_not_awaited()
 
 
 async def test_force_power_allows_1200_while_charging() -> None:
@@ -143,39 +169,42 @@ async def test_force_power_allows_1200_while_charging() -> None:
 
 
 async def test_force_power_is_checked_against_the_mode_on_the_device() -> None:
-    """The cache still says charge, the refresh after the mode switch was debounced."""
+    """The cache still says charge, but the device is already in discharge mode."""
     entry = make_entry(
-        {"remote_control": FORCE_CHARGE}, device={"remote_control": FORCE_DISCHARGE}
+        {"remote_control": FORCE_CHARGE},
+        device={"remote_control": FORCE_DISCHARGE},
     )
     number = ForcePowerNumber(entry, {}, FORCE_POWER_NUMBER_ENTITY_DESCRIPTION)
 
     with pytest.raises(ServiceValidationError):
-        await number.async_set_native_value(1200)
+        await number.async_set_native_value(1210)
 
     entry.runtime_data.hub.async_write_registers.assert_not_awaited()
 
 
-async def test_force_power_above_800_is_rejected_when_device_cannot_be_read() -> None:
+async def test_force_power_above_limit_is_rejected_when_device_cannot_be_read() -> None:
     entry = make_entry({"remote_control": FORCE_CHARGE})
     entry.runtime_data.coordinator.last_update_success = False
     number = ForcePowerNumber(entry, {}, FORCE_POWER_NUMBER_ENTITY_DESCRIPTION)
 
     with pytest.raises(ServiceValidationError):
-        await number.async_set_native_value(1200)
+        await number.async_set_native_value(1210)
+
     entry.runtime_data.hub.async_write_registers.assert_not_awaited()
 
-    await number.async_set_native_value(800)
+    await number.async_set_native_value(1200)
     assert entry.runtime_data.hub.async_write_registers.await_count == 2
 
 
 async def test_remote_active_power_is_checked_against_the_mode_on_the_device() -> None:
     entry = make_entry(
-        {"remote_control": FORCE_CHARGE}, device={"remote_control": FORCE_DISCHARGE}
+        {"remote_control": FORCE_CHARGE},
+        device={"remote_control": FORCE_DISCHARGE},
     )
     number = SolakonNumber(entry, {}, description("remote_active_power"))
 
     with pytest.raises(ServiceValidationError):
-        await number.async_set_native_value(-1200)
+        await number.async_set_native_value(-1210)
 
     entry.runtime_data.hub.async_write_registers.assert_not_awaited()
 
@@ -196,8 +225,8 @@ async def test_switching_to_discharge_caps_the_setpoints_first(
     entry = make_entry(
         {
             "remote_control": FORCE_CHARGE,
-            "remote_active_power": 1200,
-            "remote_reactive_power": 1200,
+            "remote_active_power": 1300,
+            "remote_reactive_power": 1300,
         }
     )
     hub = entry.runtime_data.hub
@@ -213,8 +242,8 @@ async def test_switching_to_discharge_caps_the_setpoints_first(
     await cls(entry, {}, desc).async_select_option(option)
 
     assert calls == [
-        (ACTIVE, [0, 800]),
-        (REACTIVE, [0, 800]),
+        (ACTIVE, [0, 1200]),
+        (REACTIVE, [0, 1200]),
         (REMOTE_CONTROL, int(option)),
     ]
 
@@ -226,8 +255,8 @@ async def test_discharge_is_not_enabled_when_the_cap_fails(
     entry = make_entry(
         {
             "remote_control": FORCE_CHARGE,
-            "remote_active_power": 1200,
-            "remote_reactive_power": 1200,
+            "remote_active_power": 1300,
+            "remote_reactive_power": 1300,
         }
     )
     entry.runtime_data.hub.async_write_registers.return_value = False
@@ -242,7 +271,7 @@ async def test_discharge_is_not_enabled_when_the_cap_fails(
 async def test_switching_to_discharge_caps_setpoints_the_cache_does_not_know(
     cls, desc, option: str
 ) -> None:
-    """The cache still holds 300 W, the refresh after writing 1200 W was debounced."""
+    """The cache says 300 W, but the device actually holds 1300 W."""
     entry = make_entry(
         {
             "remote_control": FORCE_CHARGE,
@@ -251,8 +280,8 @@ async def test_switching_to_discharge_caps_setpoints_the_cache_does_not_know(
         },
         device={
             "remote_control": FORCE_CHARGE,
-            "remote_active_power": 1200,
-            "remote_reactive_power": 1200,
+            "remote_active_power": 1300,
+            "remote_reactive_power": 1300,
         },
     )
 
@@ -260,8 +289,8 @@ async def test_switching_to_discharge_caps_setpoints_the_cache_does_not_know(
 
     hub = entry.runtime_data.hub
     assert [c.args for c in hub.async_write_registers.await_args_list] == [
-        (ACTIVE, [0, 800]),
-        (REACTIVE, [0, 800]),
+        (ACTIVE, [0, 1200]),
+        (REACTIVE, [0, 1200]),
     ]
     hub.async_write_register.assert_awaited_once_with(REMOTE_CONTROL, int(option))
 
@@ -322,8 +351,8 @@ async def test_mode_switch_waits_for_a_running_setpoint_write() -> None:
 
     assert device == {
         "remote_control": FORCE_DISCHARGE,
-        "remote_active_power": 800,
-        "remote_reactive_power": 800,
+        "remote_active_power": 1200,
+        "remote_reactive_power": 1200,
     }
 
 
