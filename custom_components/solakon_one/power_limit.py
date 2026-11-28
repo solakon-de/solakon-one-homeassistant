@@ -85,7 +85,7 @@ def power_range(key: str, remote_control_value: object) -> tuple[int, int] | Non
     mode is active the magnitude is what counts, so both signs are limited.
     """
     if key == "grid_export_power_limit":
-        return (0, MAX_DISCHARGE_POWER)
+        return (0, MAX_GRID_EXPORT_POWER)
     if key == "force_power":
         return (0, max_force_power(remote_control_value))
     if key in REMOTE_POWER_KEYS and is_discharge_mode(remote_control_value):
