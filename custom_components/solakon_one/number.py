@@ -126,7 +126,7 @@ NUMBER_ENTITY_DESCRIPTIONS: tuple[NumberEntityDescription, ...] = (
         entity_category=EntityCategory.CONFIG,
         native_unit_of_measurement=UnitOfPower.WATT,
         native_min_value=-100000,  # -100kW (charging/import)
-        native_max_value=MAX_DISCHARGE_POWER,  # discharging/export
+        native_max_value=MAX_DISCHARGE_POWER,  # discharging (household output)
         native_step=100,
     ),
     NumberEntityDescription(
