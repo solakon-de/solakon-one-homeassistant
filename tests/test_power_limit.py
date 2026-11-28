@@ -1,3 +1,4 @@
+
 """Tests for the discharge power limit."""
 
 from unittest.mock import AsyncMock
@@ -29,7 +30,7 @@ OTHER_MODES = [mode for mode in RemoteControlMode if mode not in DISCHARGE_MODES
 
 def test_power_limits() -> None:
     assert MAX_DISCHARGE_POWER == 1200
-    assert MAX_GRID_EXPORT_POWER == 800
+    assert MAX_GRID_EXPORT_POWER == 1200
     assert MAX_CHARGE_POWER == 1200
 
 
@@ -64,11 +65,11 @@ def test_unknown_mode_counts_as_discharge(value: object) -> None:
 
 
 @pytest.mark.parametrize("mode", list(RemoteControlMode))
-def test_grid_export_limit_never_above_800(mode: RemoteControlMode) -> None:
-    validate_power("grid_export_power_limit", 800, int(mode))
+def test_grid_export_limit_accepts_1200(mode: RemoteControlMode) -> None:
+    validate_power("grid_export_power_limit", 1200, int(mode))
 
     with pytest.raises(ServiceValidationError):
-        validate_power("grid_export_power_limit", 810, int(mode))
+        validate_power("grid_export_power_limit", 1210, int(mode))
 
 
 def test_force_power_depends_on_mode() -> None:
@@ -170,4 +171,3 @@ async def test_cap_fails_when_write_fails() -> None:
         )
 
     assert err.value.translation_key == "discharge_setpoint_write_failed"
-
