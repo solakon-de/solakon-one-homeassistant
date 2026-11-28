@@ -1,4 +1,3 @@
-
 """Tests for the discharge power limit on the number and select entities."""
 
 import asyncio
@@ -67,24 +66,22 @@ def description(key: str):
 
 
 def test_static_maximums() -> None:
-    assert description("grid_export_power_limit").native_max_value == 800
+    assert description("grid_export_power_limit").native_max_value == 1200
     assert description("remote_active_power").native_max_value == 1200
 
 
-async def test_grid_export_power_limit_rejects_more_than_800() -> None:
+async def test_grid_export_power_limit_accepts_1200() -> None:
     entry = make_entry({"remote_control": 0})
     number = SolakonNumber(entry, {}, description("grid_export_power_limit"))
 
-    with pytest.raises(ServiceValidationError):
-        await number.async_set_native_value(1200)
-
-    entry.runtime_data.hub.async_write_registers.assert_not_awaited()
-
-    await number.async_set_native_value(800)
+    await number.async_set_native_value(1200)
 
     entry.runtime_data.hub.async_write_registers.assert_awaited_once_with(
-        REGISTERS["grid_export_power_limit"]["address"], [0, 800]
+        REGISTERS["grid_export_power_limit"]["address"], [0, 1200]
     )
+
+    with pytest.raises(ServiceValidationError):
+        await number.async_set_native_value(1210)
 
 
 async def test_remote_active_power_accepts_1200_while_discharging() -> None:
@@ -185,7 +182,7 @@ async def test_force_power_is_checked_against_the_mode_on_the_device() -> None:
 async def test_force_power_above_limit_is_rejected_when_device_cannot_be_read() -> None:
     entry = make_entry({"remote_control": FORCE_CHARGE})
     entry.runtime_data.coordinator.last_update_success = False
-    number = ForcePowerNumber(entry, {}, FORCE_POWER_NUMBER_ENTITY_DESCRIPTION)
+    number = ForcePowerNumber(entry, {}, FORCE_POWER_NUMBER_DESCRIPTION)
 
     with pytest.raises(ServiceValidationError):
         await number.async_set_native_value(1210)
