@@ -155,7 +155,7 @@
         "name": "Batterie Entladeenergie"
       },
       "bms1_ambient_temp": {
-        "name": "Umgebungstemperatur"
+        "name": "Speicher-Elektroniktemperatur"
       },
       "bms1_design_energy": {
         "name": "Batteriekapazität"
@@ -197,10 +197,10 @@
         "name": "Steckdose Spannung"
       },
       "grid_daily_export_energy": {
-        "name": "Netz Exportenergie heute"
+        "name": "Ausgabe (AC) heute"
       },
       "grid_daily_import_energy": {
-        "name": "Netz Importenergie heute"
+        "name": "Ladung (AC) heute"
       },
       "grid_frequency": {
         "name": "Netzfrequenz"
@@ -216,10 +216,10 @@
         }
       },
       "grid_total_export_energy": {
-        "name": "Netz Exportenergie"
+        "name": "Ausgabe (AC)"
       },
       "grid_total_import_energy": {
-        "name": "Netz Importenergie"
+        "name": "Ladung (AC)"
       },
       "internal_temp": {
         "name": "Wechselrichter Temperatur"
@@ -328,7 +328,7 @@
         }
       },
       "remote_timeout_countdown": {
-        "name": "Fernsteuerung Zeitüberschreitung"
+        "name": "Fernsteuerung Restzeit"
       },
       "total_pv_power": {
         "name": "PV Leistung"
@@ -344,6 +344,15 @@
     },
     "discharge_setpoint_write_failed": {
       "message": "Entladen wurde nicht aktiviert, da {key} nicht auf die maximale Entladeleistung von {max} W reduziert werden konnte. Verbindung zum Gerät prüfen und erneut versuchen."
+    },
+    "not_connected": {
+      "message": "{key} wurde nicht gesetzt, weil keine Verbindung zum Gerät besteht. Die Integration verbindet sich selbst neu; gleich erneut versuchen."
+    },
+    "value_out_of_range": {
+      "message": "{value} kann nicht nach {key} geschrieben werden, weil der Wert nicht in das Register passt."
+    },
+    "write_failed": {
+      "message": "{key} wurde nicht gesetzt, weil das Gerät den Schreibbefehl an Register {address} nicht angenommen hat. Verbindung zum Gerät und im Log die Modbus-Antwort prüfen."
     }
   },
   "options": {
