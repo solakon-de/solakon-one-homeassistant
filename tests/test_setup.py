@@ -1,5 +1,6 @@
 """Tests for setting up the config entry and the device info."""
 
+from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -35,14 +36,14 @@ async def test_failed_setup_closes_the_connection(hub) -> None:
 
 
 async def test_device_info_comes_from_the_static_registers() -> None:
-    hub = SolakonModbusHub(None, "127.0.0.1", 502, 1, 30)
+    hub = SolakonModbusHub(cast(Any, None), "127.0.0.1", 502, 1, 30)
     hub._static_data = {"model_name": "SOLAKON ONE", "serial_number": "SN1"}
 
     assert hub.device_info == {"model": "SOLAKON ONE", "serial_number": "SN1"}
 
 
 async def test_device_info_without_static_registers_is_empty() -> None:
-    hub = SolakonModbusHub(None, "127.0.0.1", 502, 1, 30)
+    hub = SolakonModbusHub(cast(Any, None), "127.0.0.1", 502, 1, 30)
 
     assert hub.device_info == {"model": None, "serial_number": None}
 

@@ -158,7 +158,7 @@ async def async_setup_entry(
     """Set up Solakon ONE number entities."""
     device_info = config_entry.runtime_data.hub.device_info
 
-    entities: list[SolakonNumber] = []
+    entities: list[NumberEntity] = []
     entities.extend(
         SolakonNumber(
             config_entry,

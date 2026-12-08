@@ -1,6 +1,7 @@
 """Tests for register batching, the slow read interval and the polled keys."""
 
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -91,26 +92,27 @@ class _FakeClient:
 
 
 async def test_slow_registers_are_read_once_per_interval(monkeypatch) -> None:
-    hub = SolakonModbusHub(None, "127.0.0.1", 502, 1, 1)
-    hub._client = _FakeClient()
+    hub = SolakonModbusHub(cast(Any, None), "127.0.0.1", 502, 1, 1)
+    client = _FakeClient()
+    hub._client = cast(Any, client)
     hub._static_data = {"model_name": "x"}
     now = [1000.0]
     monkeypatch.setattr(modbus.time, "monotonic", lambda: now[0])
 
     first = await hub.async_read_registers()
-    assert 39601 in hub._client.reads
+    assert 39601 in client.reads
     assert "pv_total_energy" in first
 
-    hub._client.reads.clear()
+    client.reads.clear()
     now[0] += modbus.SLOW_INTERVAL - 1
     second = await hub.async_read_registers()
-    assert 39601 not in hub._client.reads
+    assert 39601 not in client.reads
     assert second["pv_total_energy"] == first["pv_total_energy"]
 
-    hub._client.reads.clear()
+    client.reads.clear()
     now[0] += 1
     await hub.async_read_registers()
-    assert 39601 in hub._client.reads
+    assert 39601 in client.reads
 
 
 def test_polled_keys_follow_entity_registry(monkeypatch) -> None:
@@ -128,7 +130,7 @@ def test_polled_keys_follow_entity_registry(monkeypatch) -> None:
         lambda registry, entry_id: registry_entries,
     )
 
-    keys = polling.polled_keys(None, entry)
+    keys = polling.polled_keys(cast(Any, None), cast(Any, entry))
 
     assert "battery_soc" not in keys
     assert "network_status" in keys
@@ -155,8 +157,8 @@ class _FailingClient(_FakeClient):
 
 
 async def test_read_fails_when_no_fast_batch_is_read() -> None:
-    hub = SolakonModbusHub(None, "127.0.0.1", 502, 1, 1)
-    hub._client = _FailingClient()
+    hub = SolakonModbusHub(cast(Any, None), "127.0.0.1", 502, 1, 1)
+    hub._client = cast(Any, _FailingClient())
     hub._static_data = {"model_name": "x"}
 
     with pytest.raises(ReadFailed):
@@ -164,9 +166,9 @@ async def test_read_fails_when_no_fast_batch_is_read() -> None:
 
 
 async def test_one_failed_batch_keeps_the_other_values() -> None:
-    hub = SolakonModbusHub(None, "127.0.0.1", 502, 1, 1)
+    hub = SolakonModbusHub(cast(Any, None), "127.0.0.1", 502, 1, 1)
     first_batch = hub._dynamic_batches[0]
-    hub._client = _FailingClient({first_batch["address"]})
+    hub._client = cast(Any, _FailingClient({first_batch["address"]}))
     hub._static_data = {"model_name": "x"}
 
     data = await hub.async_read_registers()
@@ -176,15 +178,15 @@ async def test_one_failed_batch_keeps_the_other_values() -> None:
 
 
 async def test_slow_values_expire_when_their_read_keeps_failing(monkeypatch) -> None:
-    hub = SolakonModbusHub(None, "127.0.0.1", 502, 1, 1)
-    hub._client = _FakeClient()
+    hub = SolakonModbusHub(cast(Any, None), "127.0.0.1", 502, 1, 1)
+    hub._client = cast(Any, _FakeClient())
     hub._static_data = {"model_name": "x"}
     now = [1000.0]
     monkeypatch.setattr(modbus.time, "monotonic", lambda: now[0])
     assert "pv_total_energy" in await hub.async_read_registers()
 
     slow = {b["address"] for b in hub._slow_batches}
-    hub._client = _FailingClient(slow)
+    hub._client = cast(Any, _FailingClient(slow))
     now[0] += 3 * modbus.SLOW_INTERVAL - 1
     assert "pv_total_energy" in await hub.async_read_registers()
 
