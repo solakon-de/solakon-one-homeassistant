@@ -155,7 +155,7 @@
         "name": "Battery discharge energy"
       },
       "bms1_ambient_temp": {
-        "name": "Battery ambient temperature"
+        "name": "Battery electronics temperature"
       },
       "bms1_design_energy": {
         "name": "Battery capacity"

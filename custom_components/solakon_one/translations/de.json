@@ -155,7 +155,7 @@
         "name": "Batterie Entladeenergie"
       },
       "bms1_ambient_temp": {
-        "name": "Speicher-Umgebungstemperatur"
+        "name": "Speicher-Elektroniktemperatur"
       },
       "bms1_design_energy": {
         "name": "Batteriekapazität"
