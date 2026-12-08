@@ -25,19 +25,6 @@ from .types import SolakonConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
-# "work_mode": {
-#     "name": "Work Mode Control",
-#     "icon": "mdi:cog",
-#     "options": {
-#         1: "Self Use",
-#         2: "Feedin Priority",
-#         3: "Backup",
-#         4: "Peak Shaving",
-#         6: "Force Charge",
-#         7: "Force Discharge",
-#     },
-# },
-
 # Select entity definitions for Home Assistant
 SELECT_ENTITY_DESCRIPTIONS: tuple[SelectEntityDescription, ...] = (
     SelectEntityDescription(
@@ -59,7 +46,7 @@ FORCE_MODE_SELECT_ENTITY_DESCRIPTION = SelectEntityDescription(
     ],
 )
 
-REMOTE_CONTROLL_MODE_SELECT_ENTITY_DESCRIPTION = SelectEntityDescription(
+REMOTE_CONTROL_MODE_SELECT_ENTITY_DESCRIPTION = SelectEntityDescription(
     key="remote_control_mode",
     options=[
         "0",  # Disabled
@@ -81,8 +68,7 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Solakon ONE select entities."""
-    # Get device info
-    device_info = await config_entry.runtime_data.hub.async_get_device_info()
+    device_info = config_entry.runtime_data.hub.device_info
 
     entities: list[SelectEntity] = []
     entities.extend(
@@ -100,7 +86,7 @@ async def async_setup_entry(
         RemoteControlModeSelect(
             config_entry,
             device_info,
-            REMOTE_CONTROLL_MODE_SELECT_ENTITY_DESCRIPTION,
+            REMOTE_CONTROL_MODE_SELECT_ENTITY_DESCRIPTION,
         )
     )
     # Special handling for force_mode (virtual entity)
@@ -126,7 +112,6 @@ class SolakonSelect(SolakonEntity, SelectEntity):
     ) -> None:
         """Initialize the select entity."""
         super().__init__(config_entry, device_info, description.key)
-        self._register_config = REGISTERS[description.key]
         # Set entity description
         self.entity_description = description
 
@@ -173,36 +158,21 @@ class SolakonSelect(SolakonEntity, SelectEntity):
             )
             return
 
-        # Get the numeric value to write
-        numeric_value = int(option)
-        address = self._register_config["address"]
-
-        _LOGGER.info(
-            f"Setting {self.entity_description.key} at address {address} to '{option}' (value: {numeric_value})"
+        _LOGGER.info(f"Setting {self.entity_description.key} to '{option}'")
+        await self._config_entry.runtime_data.hub.async_write_value(
+            self.entity_description.key, int(option)
         )
 
-        # Write the value to the register (single register for selects)
-        success = await self._config_entry.runtime_data.hub.async_write_register(
-            address, numeric_value
-        )
-
-        if success:
-            _LOGGER.info(
-                f"Successfully set {self.entity_description.key} to '{option}'"
-            )
-            # Update the state immediately (optimistic update)
-            self._attr_current_option = option
-            self.async_write_ha_state()
-            # Request coordinator to refresh data to confirm the change
-            await self.coordinator.async_request_refresh()
-        else:
-            _LOGGER.error(f"Failed to set {self.entity_description.key} to '{option}'")
+        # Update the state immediately (optimistic update)
+        self._attr_current_option = option
+        self.async_write_ha_state()
+        # Request coordinator to refresh data to confirm the change
+        await self.coordinator.async_request_refresh()
 
     @property
     def available(self) -> bool:
         """Return if entity is available."""
-        # Entity is available if coordinator succeeded and we have a valid value
-        return self.coordinator.last_update_success
+        return self.coordinator.last_update_success and self.current_option is not None
 
 
 class RemoteControlModeSelect(SolakonEntity, SelectEntity):
@@ -221,7 +191,6 @@ class RemoteControlModeSelect(SolakonEntity, SelectEntity):
         """Initialize the remote control mode select entity."""
         super().__init__(config_entry, device_info, description.key)
         self._register_key = "remote_control"
-        self._register_config = REGISTERS[self._register_key]
         # Set entity description
         self.entity_description = description
 
@@ -286,32 +255,23 @@ class RemoteControlModeSelect(SolakonEntity, SelectEntity):
                 await async_fresh_data(self.coordinator),
             )
 
-        # Get the register address for remote_control
-        address = self._register_config["address"]
-
         _LOGGER.info(
-            f"Setting remote_control_mode to '{option}' (mode={mode.name}, register value={register_value:#06x}) at address {address}"
+            f"Setting remote_control_mode to '{option}' (mode={mode.name}, register value={register_value:#06x})"
+        )
+        await self._config_entry.runtime_data.hub.async_write_value(
+            self._register_key, register_value
         )
 
-        # Write the value to the register
-        success = await self._config_entry.runtime_data.hub.async_write_register(
-            address, register_value
-        )
-
-        if success:
-            _LOGGER.info(f"Successfully set remote_control_mode to '{option}'")
-            # Update the state immediately (optimistic update)
-            self._attr_current_option = option
-            self.async_write_ha_state()
-            # Request coordinator to refresh data to confirm the change
-            await self.coordinator.async_request_refresh()
-        else:
-            _LOGGER.error(f"Failed to set remote_control_mode to '{option}'")
+        # Update the state immediately (optimistic update)
+        self._attr_current_option = option
+        self.async_write_ha_state()
+        # Request coordinator to refresh data to confirm the change
+        await self.coordinator.async_request_refresh()
 
     @property
     def available(self) -> bool:
         """Return if entity is available."""
-        return self.coordinator.last_update_success
+        return self.coordinator.last_update_success and self.current_option is not None
 
 
 class ForceModeSelect(SolakonEntity, SelectEntity):
@@ -330,7 +290,6 @@ class ForceModeSelect(SolakonEntity, SelectEntity):
         """Initialize the force mode select entity."""
         super().__init__(config_entry, device_info, description.key)
         self._register_key = "remote_control"
-        self._register_config = REGISTERS[self._register_key]
         # Set entity description
         self.entity_description = description
 
@@ -392,29 +351,20 @@ class ForceModeSelect(SolakonEntity, SelectEntity):
                 await async_fresh_data(self.coordinator),
             )
 
-        # Get the register address for remote_control
-        address = self._register_config["address"]
-
         _LOGGER.info(
-            f"Setting force_mode to '{option}' (register value={mode_value:#06x}) at address {address}"
+            f"Setting force_mode to '{option}' (register value={mode_value:#06x})"
+        )
+        await self._config_entry.runtime_data.hub.async_write_value(
+            self._register_key, mode_value
         )
 
-        # Write the value to the register
-        success = await self._config_entry.runtime_data.hub.async_write_register(
-            address, mode_value
-        )
-
-        if success:
-            _LOGGER.info(f"Successfully set force_mode to '{option}'")
-            # Update the state immediately (optimistic update)
-            self._attr_current_option = option
-            self.async_write_ha_state()
-            # Request coordinator to refresh data to confirm the change
-            await self.coordinator.async_request_refresh()
-        else:
-            _LOGGER.error(f"Failed to set force_mode to '{option}'")
+        # Update the state immediately (optimistic update)
+        self._attr_current_option = option
+        self.async_write_ha_state()
+        # Request coordinator to refresh data to confirm the change
+        await self.coordinator.async_request_refresh()
 
     @property
     def available(self) -> bool:
         """Return if entity is available."""
-        return self.coordinator.last_update_success
+        return self.coordinator.last_update_success and self.current_option is not None

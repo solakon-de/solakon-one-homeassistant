@@ -6,13 +6,14 @@ import asyncio
 import logging
 import time
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 from bitflags import BitFlags
 from pymodbus.client import AsyncModbusTcpClient
 
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_SCAN_INTERVAL
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from .const import (
     CONF_DEVICE_ID,
@@ -20,9 +21,10 @@ from .const import (
     DEFAULT_MANUFACTURER,
     DEFAULT_NAME,
     DEFAULT_SCAN_INTERVAL,
+    DOMAIN,
     REGISTERS,
 )
-from .exceptions import CannotConnect
+from .exceptions import CannotConnect, ReadFailed
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -36,6 +38,43 @@ _BATCH_GAP_THRESHOLD = 10
 _CONTIGUOUS_SPANS: tuple[tuple[int, int], ...] = ((39053, 39153), (39201, 39287))
 # Registers marked "interval": "slow" are read at most once per this many seconds
 SLOW_INTERVAL = 60.0
+# Slow values are dropped when their last successful read is older than this
+SLOW_MAX_AGE = 3 * SLOW_INTERVAL
+
+
+# Writable register types: number of registers and the raw value range
+_WRITE_TYPES: dict[str, tuple[int, int, int]] = {
+    "u16": (1, 0, 0xFFFF),
+    "i16": (1, -0x8000, 0x7FFF),
+    "u32": (2, 0, 0xFFFFFFFF),
+    "i32": (2, -0x80000000, 0x7FFFFFFF),
+}
+_TYPE_ALIASES = {"uint16": "u16", "int16": "i16", "uint32": "u32", "int32": "i32"}
+
+
+def encode_register_value(key: str, value: float) -> list[int]:
+    """Return the register words for a value, the reverse of the register read.
+
+    The value is multiplied by the register scale and rounded. A value that does
+    not fit the register type is rejected instead of being clamped.
+    """
+    config = REGISTERS[key]
+    data_type = str(config.get("type", "u16"))
+    data_type = _TYPE_ALIASES.get(data_type, data_type)
+    if data_type not in _WRITE_TYPES:
+        raise ValueError(f"Register {key} of type {data_type} can't be written")
+    count, low, high = _WRITE_TYPES[data_type]
+    raw = round(value * float(cast(float, config.get("scale", 1))))
+    if not low <= raw <= high:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="value_out_of_range",
+            translation_placeholders={"key": key, "value": f"{value:g}"},
+        )
+    if count == 1:
+        return [raw & 0xFFFF]
+    raw &= 0xFFFFFFFF
+    return [(raw >> 16) & 0xFFFF, raw & 0xFFFF]
 
 
 def _same_span(start: int, end: int) -> bool:
@@ -165,11 +204,10 @@ class SolakonModbusHub:
         self._device_id = device_id
         self.scan_interval = scan_interval
         self._lock = asyncio.Lock()
-        # Create client exactly like the working script
         self._client = AsyncModbusTcpClient(
             host=self._host,
             port=self._port,
-            timeout=5,  # Same timeout as working script
+            timeout=5,
         )
         # Pre-compute batched register groups for efficient reading
         self._static_batches = compute_register_batches(REGISTERS, static=True)
@@ -196,6 +234,14 @@ class SolakonModbusHub:
         )
 
     @property
+    def device_info(self) -> dict[str, Any]:
+        """Return model and serial number from the static registers."""
+        return {
+            "model": self._static_data.get("model_name"),
+            "serial_number": self._static_data.get("serial_number"),
+        }
+
+    @property
     def connected(self) -> bool:
         """Check if client is connected."""
         return self._client is not None and self._client.connected
@@ -214,12 +260,11 @@ class SolakonModbusHub:
                 _LOGGER.info(f"Successfully connected to {self._host}:{self._port}")
 
                 # Test the connection with a simple read
-                # Using device_id parameter like the working script
                 try:
                     test_result = await self._client.read_holding_registers(
                         address=30000,
                         count=1,
-                        device_id=self._device_id,  # Using device_id like your working script
+                        device_id=self._device_id,
                     )
 
                     if test_result.isError():
@@ -252,14 +297,10 @@ class SolakonModbusHub:
     async def async_test_connection(self) -> bool:
         """Test the Modbus connection."""
         try:
-            if not self._client:
-                await self.async_setup()
-
             if not self.connected:
                 _LOGGER.error("Client not connected for test")
                 return False
 
-            # Test with device_id parameter (like your working script)
             _LOGGER.debug(
                 f"Testing connection to {self._host}:{self._port} with device_id={self._device_id}"
             )
@@ -287,7 +328,7 @@ class SolakonModbusHub:
             if not self.connected:
                 await self.async_setup()
 
-            if not self._client or not self.connected:
+            if not self.connected:
                 return {
                     "manufacturer": DEFAULT_MANUFACTURER,
                     "name": DEFAULT_NAME,
@@ -329,9 +370,10 @@ class SolakonModbusHub:
 
     async def _async_read_batches(
         self, batches: list[dict[str, Any]]
-    ) -> dict[str, Any]:
-        """Read a list of register batches and return processed values."""
+    ) -> tuple[dict[str, Any], int]:
+        """Read register batches, return the processed values and the batches read."""
         data: dict[str, Any] = {}
+        read = 0
 
         for batch in batches:
             batch_start = time.monotonic()
@@ -357,6 +399,7 @@ class SolakonModbusHub:
                     )
                     continue
 
+                read += 1
                 # Extract each key's registers from the batch result
                 for key, offset, count, config in batch_keys:
                     key_regs = result.registers[offset : offset + count]
@@ -382,7 +425,7 @@ class SolakonModbusHub:
                     batch_elapsed,
                 )
 
-        return data
+        return data, read
 
     async def _async_read_static_registers(self) -> None:
         """Read static registers (device info, versions) once."""
@@ -393,7 +436,7 @@ class SolakonModbusHub:
         start = time.monotonic()
 
         async with self._lock:
-            self._static_data = await self._async_read_batches(self._static_batches)
+            self._static_data, _ = await self._async_read_batches(self._static_batches)
 
         elapsed = time.monotonic() - start
         _LOGGER.debug(
@@ -406,7 +449,7 @@ class SolakonModbusHub:
         """Read all configured registers using batched reads."""
         data: dict[str, Any] = {}
 
-        if not self._client or not self.connected:
+        if not self.connected:
             try:
                 await self.async_setup()
             except Exception:
@@ -421,13 +464,13 @@ class SolakonModbusHub:
 
         async with self._lock:
             lock_start = time.monotonic()
-            data = await self._async_read_batches(self._dynamic_batches)
+            data, fast_read = await self._async_read_batches(self._dynamic_batches)
             batch_count = len(self._dynamic_batches)
             if self._slow_batches and (
                 self._slow_read_at is None
                 or lock_start - self._slow_read_at >= SLOW_INTERVAL
             ):
-                slow_data = await self._async_read_batches(self._slow_batches)
+                slow_data, _ = await self._async_read_batches(self._slow_batches)
                 if slow_data:
                     self._slow_data = slow_data
                     self._slow_read_at = lock_start
@@ -440,16 +483,21 @@ class SolakonModbusHub:
                 len(data),
             )
 
-        # Merge in slow data (read once per SLOW_INTERVAL) and static data
+        if self._dynamic_batches and not fast_read:
+            raise ReadFailed("No register could be read from the device")
+
+        # Merge in slow data (read once per SLOW_INTERVAL) and static data.
+        # Values whose read keeps failing are dropped instead of shown as current.
+        if (
+            self._slow_read_at is not None
+            and time.monotonic() - self._slow_read_at >= SLOW_MAX_AGE
+        ):
+            self._slow_data = {}
         data.update(self._slow_data)
         if self._static_data:
             data.update(self._static_data)
 
         return data
-
-    async def async_read_all_data(self) -> dict[str, Any]:
-        """Read all data from the device."""
-        return await self.async_read_registers()
 
     def _process_register_value(
         self, registers: list[int], config: dict[str, Any]
@@ -467,7 +515,7 @@ class SolakonModbusHub:
                 value = registers[0]
             elif data_type in ("int16", "i16"):
                 value = registers[0]
-                if value > 0x7FFF:  # Using same conversion as working script
+                if value > 0x7FFF:
                     value = value - 0x10000
             elif data_type in ("uint32", "u32"):
                 if len(registers) < 2:
@@ -477,11 +525,11 @@ class SolakonModbusHub:
                 if len(registers) < 2:
                     return None
                 value = (registers[0] << 16) | registers[1]
-                if value > 0x7FFFFFFF:  # Using same conversion as working script
+                if value > 0x7FFFFFFF:
                     value = value - 0x100000000
-            elif data_type in ("bitfield16"):
+            elif data_type == "bitfield16":
                 value = convert_bitfield16(registers, config.get("bit", 0))
-            elif data_type in ("bitfield32"):
+            elif data_type == "bitfield32":
                 value = convert_bitfield32(registers, config.get("bit", 0))
             elif data_type == "string":
                 return convert_string(registers)
@@ -509,7 +557,10 @@ class SolakonModbusHub:
                     address=address, value=value, device_id=self._device_id
                 )
 
-                return not result.isError()
+                if result.isError():
+                    _LOGGER.error(f"Failed to write register at {address}: {result}")
+                    return False
+                return True
 
             except Exception as err:
                 _LOGGER.error(f"Failed to write register at {address}: {err}")
@@ -527,11 +578,36 @@ class SolakonModbusHub:
                     address=address, values=values, device_id=self._device_id
                 )
 
-                return not result.isError()
+                if result.isError():
+                    _LOGGER.error(f"Failed to write registers at {address}: {result}")
+                    return False
+                return True
 
             except Exception as err:
                 _LOGGER.error(f"Failed to write registers at {address}: {err}")
                 return False
+
+    async def async_write_value(self, key: str, value: float) -> None:
+        """Write a value to the register of key, raise if it was not written."""
+        words = encode_register_value(key, value)
+        address = cast(int, REGISTERS[key]["address"])
+        if not self.connected:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="not_connected",
+                translation_placeholders={"key": key},
+            )
+        _LOGGER.debug(f"Writing {key}={value} to {address}: {words}")
+        if len(words) == 1:
+            written = await self.async_write_register(address, words[0])
+        else:
+            written = await self.async_write_registers(address, words)
+        if not written:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="write_failed",
+                translation_placeholders={"key": key, "address": str(address)},
+            )
 
 
 def get_modbus_hub(hass: HomeAssistant, data: Mapping[str, Any]) -> SolakonModbusHub:
