@@ -157,8 +157,8 @@ class _FailingClient(_FakeClient):
 
 
 async def test_read_fails_when_no_fast_batch_is_read() -> None:
-    hub = SolakonModbusHub(None, "127.0.0.1", 502, 1, 1)
-    hub._client = _FailingClient()
+    hub = SolakonModbusHub(cast(Any, None), "127.0.0.1", 502, 1, 1)
+    hub._client = cast(Any, _FailingClient())
     hub._static_data = {"model_name": "x"}
 
     with pytest.raises(ReadFailed):
@@ -166,9 +166,9 @@ async def test_read_fails_when_no_fast_batch_is_read() -> None:
 
 
 async def test_one_failed_batch_keeps_the_other_values() -> None:
-    hub = SolakonModbusHub(None, "127.0.0.1", 502, 1, 1)
+    hub = SolakonModbusHub(cast(Any, None), "127.0.0.1", 502, 1, 1)
     first_batch = hub._dynamic_batches[0]
-    hub._client = _FailingClient({first_batch["address"]})
+    hub._client = cast(Any, _FailingClient({first_batch["address"]}))
     hub._static_data = {"model_name": "x"}
 
     data = await hub.async_read_registers()
@@ -178,15 +178,15 @@ async def test_one_failed_batch_keeps_the_other_values() -> None:
 
 
 async def test_slow_values_expire_when_their_read_keeps_failing(monkeypatch) -> None:
-    hub = SolakonModbusHub(None, "127.0.0.1", 502, 1, 1)
-    hub._client = _FakeClient()
+    hub = SolakonModbusHub(cast(Any, None), "127.0.0.1", 502, 1, 1)
+    hub._client = cast(Any, _FakeClient())
     hub._static_data = {"model_name": "x"}
     now = [1000.0]
     monkeypatch.setattr(modbus.time, "monotonic", lambda: now[0])
     assert "pv_total_energy" in await hub.async_read_registers()
 
     slow = {b["address"] for b in hub._slow_batches}
-    hub._client = _FailingClient(slow)
+    hub._client = cast(Any, _FailingClient(slow))
     now[0] += 3 * modbus.SLOW_INTERVAL - 1
     assert "pv_total_energy" in await hub.async_read_registers()
 

@@ -1,5 +1,6 @@
 """Tests for writing values: register encoding and write errors reaching the caller."""
 
+from typing import Any, cast
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -50,14 +51,14 @@ class _FakeClient:
 
 
 def make_hub(client: _FakeClient | None = None) -> SolakonModbusHub:
-    hub = SolakonModbusHub(None, "127.0.0.1", 502, 1, 30)
-    hub._client = client or _FakeClient()
+    hub = SolakonModbusHub(cast(Any, None), "127.0.0.1", 502, 1, 30)
+    hub._client = cast(Any, client or _FakeClient())
     return hub
 
 
 async def read_back(hub: SolakonModbusHub, key: str):
     config = REGISTERS[key]
-    result = await hub._client.read_holding_registers(
+    result = await cast(Any, hub._client).read_holding_registers(
         config["address"], config.get("count", 1), 1
     )
     return hub._process_register_value(result.registers, config)
@@ -97,7 +98,7 @@ async def test_value_outside_the_register_is_rejected(key: str, value: float) ->
         await hub.async_write_value(key, value)
 
     assert err.value.translation_key == "value_out_of_range"
-    assert hub._client.registers == {}
+    assert cast(Any, hub._client).registers == {}
 
 
 async def test_error_response_raises() -> None:
