@@ -29,7 +29,6 @@ from homeassistant.exceptions import HomeAssistantError
 from .coordinator import SolakonDataCoordinator
 from .modbus import SolakonModbusHub
 from .power_limit import (
-    MAX_DISCHARGE_POWER,
     async_fresh_data,
     discharge_lock,
     setpoint_range,
@@ -53,8 +52,9 @@ TIMEOUT_REFRESH_AFTER = 60
 # the timeout alternates between CONTROL_TIMEOUT and one less before every mode
 # write, which follows after this many seconds.
 MODE_WRITE_DELAY = 1.0
-# Attempts to switch remote control off when Home Assistant stops
+# Attempts to switch remote control off when Home Assistant stops, seconds apart
 RELEASE_ATTEMPTS = 3
+RELEASE_RETRY_DELAY = 2.0
 # Registers the control reads on every poll
 REGISTER_KEYS = (
     "remote_control",
@@ -145,7 +145,9 @@ class HomeAssistantControl:
         self._released = True
         if not (self.enabled or self._off_pending):
             return
-        for _ in range(RELEASE_ATTEMPTS):
+        for attempt in range(RELEASE_ATTEMPTS):
+            if attempt:
+                await asyncio.sleep(RELEASE_RETRY_DELAY)
             if await self._async_try_off():
                 return
 
@@ -171,7 +173,9 @@ class HomeAssistantControl:
         Until the device reads back off, every poll tries again.
         """
         self._off_pending = True
-        await self._async_write_mode(self._coordinator.data, 0)
+        # A fresh read first: it reconnects a closed connection, which writes
+        # don't, and shows the timeout the device holds now
+        await self._async_write_mode(await async_fresh_data(self._coordinator), 0)
         data = await async_fresh_data(self._coordinator)
         remote_control = data.get("remote_control") if data else None
         if (
@@ -250,12 +254,11 @@ class HomeAssistantControl:
             or register_value_to_simple_mode(remote_control) != "1"
         ):
             # Remote control is off or in another direction (timeout, restart of
-            # the device or someone else). The direction is only known after the
-            # mode write, so the power is first limited to what is safe in both
-            # directions, and the full setpoint follows the mode.
+            # the device or someone else). Until the device confirms this
+            # direction, any non-zero power could flow the wrong way, so the
+            # power is 0 for the mode write and the setpoint follows the mode.
             _LOGGER.info("Starting remote control for Home Assistant control")
-            safe = max(-MAX_DISCHARGE_POWER, min(MAX_DISCHARGE_POWER, self.setpoint))
-            await self._hub.async_write_value("remote_active_power", safe)
+            await self._hub.async_write_value("remote_active_power", 0)
             await self._async_write_mode(data, CONTROL_REGISTER_VALUE)
             # The firmware sometimes ignores a mode write: the full setpoint only
             # once the device is in this direction, else the next poll tries again

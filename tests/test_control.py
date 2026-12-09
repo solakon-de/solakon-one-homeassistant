@@ -29,6 +29,7 @@ def no_state_write():
     with (
         patch("homeassistant.helpers.entity.Entity.async_write_ha_state"),
         patch("custom_components.solakon_one.control.MODE_WRITE_DELAY", 0),
+        patch("custom_components.solakon_one.control.RELEASE_RETRY_DELAY", 0),
     ):
         yield
 
@@ -99,7 +100,7 @@ async def test_enabling_starts_remote_control_with_the_setpoint() -> None:
 
     # The power first, so the mode never starts with an old value above the limit
     assert hub.writes == [
-        ("remote_active_power", -500),
+        ("remote_active_power", 0),
         ("remote_timeout_set", CONTROL_TIMEOUT),
         ("remote_control", 1),
         ("remote_active_power", -500),
@@ -197,7 +198,7 @@ async def test_poll_starts_remote_control_again_after_a_device_restart() -> None
     await poll(control, coordinator)
 
     assert hub.writes == [
-        ("remote_active_power", 400),
+        ("remote_active_power", 0),
         ("remote_timeout_set", CONTROL_TIMEOUT),
         ("remote_control", 1),
         ("remote_active_power", 400),
@@ -335,8 +336,8 @@ async def test_release_does_not_raise_when_the_device_is_gone() -> None:
     await control.async_release()
 
 
-async def test_start_from_the_other_direction_never_discharges_above_800() -> None:
-    """In mode 3 negative values discharge: -1000 W must not land before the mode."""
+async def test_start_from_the_other_direction_writes_no_power_before_the_mode() -> None:
+    """In mode 3 negative values discharge: no power may land before the mode."""
     control, hub, coordinator = make_control(
         {"remote_control": 3, "remote_timeout_countdown": 600, "remote_active_power": 0}
     )
@@ -345,7 +346,7 @@ async def test_start_from_the_other_direction_never_discharges_above_800() -> No
     await poll(control, coordinator)
 
     assert hub.writes == [
-        ("remote_active_power", -800),
+        ("remote_active_power", 0),
         ("remote_timeout_set", CONTROL_TIMEOUT),
         ("remote_control", 1),
         ("remote_active_power", -1000),
@@ -358,7 +359,7 @@ async def test_setpoint_change_checks_the_direction_on_the_device() -> None:
 
     await control.async_set_setpoint(-1200)
 
-    assert hub.writes[0] == ("remote_active_power", -800)
+    assert hub.writes[0] == ("remote_active_power", 0)
     assert ("remote_control", 1) in hub.writes
 
 
@@ -405,7 +406,7 @@ async def test_poll_decides_on_fresh_data_before_writing() -> None:
     await asyncio.gather(*control._hass.tasks)  # type: ignore[attr-defined]
     control._hass.tasks.clear()  # type: ignore[attr-defined]
 
-    assert hub.writes[0] == ("remote_active_power", -800)
+    assert hub.writes[0] == ("remote_active_power", 0)
     assert ("remote_control", 1) in hub.writes
 
 
@@ -520,7 +521,7 @@ async def test_full_setpoint_waits_for_the_mode_on_the_device() -> None:
     await poll(control, coordinator)
 
     assert ("remote_active_power", -1200) not in hub.writes
-    assert hub.device["remote_active_power"] == -800
+    assert hub.device["remote_active_power"] == 0
 
     hub.ignored.clear()
     await poll(control, coordinator)
@@ -542,4 +543,31 @@ async def test_off_changes_a_timeout_the_cache_does_not_show_yet() -> None:
     await control.async_disable()
 
     timeouts = [v for k, v in hub.writes if k == "remote_timeout_set"]
-    assert timeouts[-1] not in (CONTROL_TIMEOUT - 1, CONTROL_TIMEOUT)
+    # The device holds 599 from switching on, the off write changes it
+    assert timeouts[-1] != CONTROL_TIMEOUT - 1
+    assert hub.device["remote_control"] == 0
+
+
+async def test_release_reads_the_device_before_writing() -> None:
+    """The read reconnects a closed connection, which a write alone doesn't."""
+    control, hub, coordinator = make_control(dict(ACTIVE_ON))
+    control.restore(enabled=True)
+    order: list[str] = []
+    refresh = coordinator.async_refresh.side_effect
+
+    async def tracked_refresh() -> None:
+        order.append("read")
+        await refresh()
+
+    coordinator.async_refresh.side_effect = tracked_refresh
+    write = hub.async_write_value
+
+    async def tracked_write(key: str, value: float) -> None:
+        order.append(key)
+        await write(key, value)
+
+    hub.async_write_value = tracked_write  # type: ignore[method-assign]
+
+    await control.async_release()
+
+    assert order[:3] == ["read", "remote_timeout_set", "remote_control"]
