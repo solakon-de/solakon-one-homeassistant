@@ -27,7 +27,12 @@ from homeassistant.exceptions import HomeAssistantError
 
 from .coordinator import SolakonDataCoordinator
 from .modbus import SolakonModbusHub
-from .power_limit import async_fresh_data, discharge_lock, setpoint_range
+from .power_limit import (
+    MAX_DISCHARGE_POWER,
+    async_fresh_data,
+    discharge_lock,
+    setpoint_range,
+)
 from .remote_control import register_value_to_simple_mode
 
 _LOGGER = logging.getLogger(__name__)
@@ -66,6 +71,10 @@ class HomeAssistantControl:
         self._coordinator = coordinator
         self.enabled = False
         self.setpoint = 0
+        # Remote control still has to be switched off (a failed write)
+        self._off_pending = False
+        # Home Assistant stops or the entry unloads: no more writes but off
+        self._released = False
 
     @callback
     def async_start(self) -> Callable[[], None]:
@@ -74,10 +83,11 @@ class HomeAssistantControl:
 
     @callback
     def _handle_update(self) -> None:
-        if not self.enabled or discharge_lock(self._coordinator).locked():
-            # Off, or a write is running and the next poll checks again
+        if self._released or discharge_lock(self._coordinator).locked():
+            # Stopping, or a write is running and the next poll checks again
             return
-        self._hass.async_create_task(self._async_sync_from_poll())
+        if self.enabled or self._off_pending:
+            self._hass.async_create_task(self._async_sync_from_poll())
 
     @callback
     def restore(
@@ -93,53 +103,69 @@ class HomeAssistantControl:
         """Hand the battery power to Home Assistant."""
         self.enabled = True
         try:
-            async with discharge_lock(self._coordinator):
-                data = await async_fresh_data(self._coordinator)
-                if data is None:
-                    raise HomeAssistantError("Could not read the device")
-                await self._async_sync(data)
+            await self._async_sync_fresh()
         except HomeAssistantError:
+            # Remote control may already be on: don't leave it behind
             self.enabled = False
+            await self._async_try_off()
             raise
 
     async def async_disable(self) -> None:
         """Give the battery power back to the device's own work mode and plans."""
         self.enabled = False
-        await self._async_write_off()
+        async with discharge_lock(self._coordinator):
+            await self._async_write_off()
 
     async def async_release(self) -> None:
         """Switch remote control off when Home Assistant stops, keep the state.
 
         After a restart the restored switch takes control again on the first poll.
         """
-        if not self.enabled:
-            return
-        try:
-            await self._async_write_off()
-        except HomeAssistantError as err:
-            _LOGGER.warning(f"Could not switch remote control off: {err}")
+        self._released = True
+        if self.enabled or self._off_pending:
+            await self._async_try_off()
 
     async def async_set_setpoint(self, value: float) -> None:
         """Set the power: positive discharges, negative charges."""
         self.setpoint = clamp_setpoint(value)
-        if not self.enabled:
-            return
+        if self.enabled:
+            # Checked against the device, someone may have changed the direction
+            await self._async_sync_fresh()
+
+    async def _async_sync_fresh(self) -> None:
         async with discharge_lock(self._coordinator):
-            await self._hub.async_write_value("remote_active_power", self.setpoint)
+            if self._released:
+                return
+            data = await async_fresh_data(self._coordinator)
+            if data is None:
+                raise HomeAssistantError("Could not read the device")
+            await self._async_sync(data)
 
     async def _async_write_off(self) -> None:
-        async with discharge_lock(self._coordinator):
-            await self._hub.async_write_value("remote_control", 0)
+        """Write remote control off; keep trying on every poll until it worked."""
+        self._off_pending = True
+        await self._hub.async_write_value("remote_control", 0)
+        self._off_pending = False
+
+    async def _async_try_off(self) -> None:
+        try:
+            async with discharge_lock(self._coordinator):
+                await self._async_write_off()
+        except HomeAssistantError as err:
+            _LOGGER.warning(f"Could not switch remote control off: {err}")
 
     async def _async_sync_from_poll(self) -> None:
         async with discharge_lock(self._coordinator):
-            if not self.enabled or self._coordinator.data is None:
+            if self._released or self._coordinator.data is None:
                 return
             try:
-                await self._async_sync(self._coordinator.data)
+                if self.enabled:
+                    await self._async_sync(self._coordinator.data)
+                elif self._off_pending:
+                    await self._async_write_off()
             except HomeAssistantError as err:
                 # Tried again on the next poll
-                _LOGGER.warning(f"Could not keep Home Assistant control active: {err}")
+                _LOGGER.warning(f"Could not update Home Assistant control: {err}")
 
     async def _async_sync(self, data: Mapping[str, Any]) -> None:
         """Write the registers that differ from the control state."""
@@ -148,11 +174,13 @@ class HomeAssistantControl:
             not isinstance(remote_control, int)
             or register_value_to_simple_mode(remote_control) != "1"
         ):
-            # Remote control is off (timeout, restart of the device or someone
-            # else): the power first, so the mode never starts with an old value
-            # above the limit, and again after the mode, which may reset it.
+            # Remote control is off or in another direction (timeout, restart of
+            # the device or someone else). The direction is only known after the
+            # mode write, so the power is first limited to what is safe in both
+            # directions, and the full setpoint follows the mode.
             _LOGGER.info("Starting remote control for Home Assistant control")
-            await self._hub.async_write_value("remote_active_power", self.setpoint)
+            safe = max(-MAX_DISCHARGE_POWER, min(MAX_DISCHARGE_POWER, self.setpoint))
+            await self._hub.async_write_value("remote_active_power", safe)
             await self._hub.async_write_value("remote_timeout_set", CONTROL_TIMEOUT)
             await self._hub.async_write_value("remote_control", CONTROL_REGISTER_VALUE)
             await self._hub.async_write_value("remote_active_power", self.setpoint)

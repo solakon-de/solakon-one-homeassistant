@@ -114,7 +114,8 @@ async def test_enabling_fails_when_the_device_cannot_be_read() -> None:
     with pytest.raises(HomeAssistantError):
         await control.async_enable()
 
-    assert hub.writes == []
+    # Only the best-effort off, nothing that could start remote control
+    assert hub.writes == [("remote_control", 0)]
     assert not control.enabled
 
 
@@ -321,3 +322,57 @@ async def test_release_does_not_raise_when_the_device_is_gone() -> None:
     hub.fail = True
 
     await control.async_release()
+
+
+async def test_start_from_the_other_direction_never_discharges_above_800() -> None:
+    """In mode 3 negative values discharge: -1000 W must not land before the mode."""
+    control, hub, coordinator = make_control(
+        {"remote_control": 3, "remote_timeout_countdown": 600, "remote_active_power": 0}
+    )
+    control.restore(enabled=True, setpoint=-1000)
+
+    await poll(control, coordinator)
+
+    assert hub.writes == [
+        ("remote_active_power", -800),
+        ("remote_timeout_set", CONTROL_TIMEOUT),
+        ("remote_control", 1),
+        ("remote_active_power", -1000),
+    ]
+
+
+async def test_setpoint_change_checks_the_direction_on_the_device() -> None:
+    control, hub, _ = make_control(ACTIVE_ON | {"remote_control": 3})
+    control.restore(enabled=True)
+
+    await control.async_set_setpoint(-1200)
+
+    assert hub.writes[0] == ("remote_active_power", -800)
+    assert ("remote_control", 1) in hub.writes
+
+
+async def test_no_poll_writes_after_release() -> None:
+    control, hub, coordinator = make_control(dict(ACTIVE_ON))
+    control.restore(enabled=True)
+
+    await control.async_release()
+    await poll(control, coordinator)
+    await control.async_set_setpoint(300)
+
+    assert hub.writes == [("remote_control", 0)]
+
+
+async def test_failed_off_is_tried_again_on_the_next_poll() -> None:
+    control, hub, coordinator = make_control(dict(ACTIVE_ON))
+    control.restore(enabled=True)
+    hub.fail = True
+
+    with pytest.raises(HomeAssistantError):
+        await control.async_disable()
+    assert not control.enabled
+
+    hub.fail = False
+    await poll(control, coordinator)
+    assert hub.writes == [("remote_control", 0)]
+    await poll(control, coordinator)
+    assert hub.writes == [("remote_control", 0)]
