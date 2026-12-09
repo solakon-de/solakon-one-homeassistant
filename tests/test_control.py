@@ -58,9 +58,11 @@ class FakeHub:
         self.fail = False
         # Writes the device acknowledges but ignores, like the firmware sometimes does
         self.ignored: set[str] = set()
+        # Writes that fail while the others go through
+        self.failing: set[str] = set()
 
     async def async_write_value(self, key: str, value: float) -> None:
-        if self.fail:
+        if self.fail or key in self.failing:
             raise HomeAssistantError("write failed")
         # Encoded like the real hub, so out of range values fail here too
         encode_register_value(key, value)
@@ -524,6 +526,17 @@ async def test_off_the_device_ignored_leaves_no_power() -> None:
 
     assert hub.device["remote_control"] == 1
     assert hub.device["remote_active_power"] == 0
+
+
+async def test_failed_power_write_does_not_keep_the_off_from_the_device() -> None:
+    control, hub, _ = make_control(ACTIVE_ON | {"remote_active_power": 800})
+    control.restore(enabled=True, setpoint=800)
+    hub.failing.add("remote_active_power")
+
+    await control.async_disable()
+
+    assert hub.device["remote_control"] == 0
+    assert not control.off_pending
 
 
 async def test_failed_release_logs_an_error(caplog: pytest.LogCaptureFixture) -> None:

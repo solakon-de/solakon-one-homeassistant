@@ -182,8 +182,12 @@ class HomeAssistantControl:
         # don't, and shows the timeout the device holds now
         data = await async_fresh_data(self._coordinator)
         # 0 W first: if the firmware ignores the off, the device holds 0 W
-        # instead of the setpoint (the timeout does not run on firmware 2.034)
-        await self._hub.async_write_value("remote_active_power", 0)
+        # instead of the setpoint (the timeout does not run on firmware 2.034).
+        # Best effort, it must not keep the off from being written.
+        try:
+            await self._hub.async_write_value("remote_active_power", 0)
+        except HomeAssistantError as err:
+            _LOGGER.warning(f"Could not set the power to 0 W before the off: {err}")
         await self._async_write_mode(data, 0)
         data = await async_fresh_data(self._coordinator)
         remote_control = data.get("remote_control") if data else None
