@@ -7,7 +7,7 @@ import logging
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .const import DOMAIN, PLATFORMS
 from .control import HomeAssistantControl
@@ -53,6 +53,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SolakonConfigEntry) -> b
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, async_release_on_stop)
     )
     async_remove_retired_entities(hass, entry)
+    async_remove_leftover_devices(hass, entry)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
@@ -67,6 +68,8 @@ RETIRED_ENTITIES = (
     ("number", "force_duration"),
     ("number", "force_power"),
     ("select", "force_mode"),
+    # Replaced by the backup_outlet switch: EPS and UPS work the same
+    ("select", "eps_output"),
 )
 
 
@@ -82,6 +85,34 @@ def async_remove_retired_entities(
         if entity_id is not None:
             _LOGGER.info(f"Removing {entity_id}, it is no longer provided")
             registry.async_remove(entity_id)
+
+
+def async_remove_leftover_devices(
+    hass: HomeAssistant, entry: SolakonConfigEntry
+) -> None:
+    """Remove the devices of this entry other than the Solakon ONE itself.
+
+    A development version split the entities over sub-devices (battery,
+    inverter, ...). Their entities, including disabled ones, move back to the
+    main device first: removing a device also removes the registry entries of
+    its entities, with their settings.
+    """
+    device_registry = dr.async_get(hass)
+    entity_registry = er.async_get(hass)
+    main_identifiers = {(DOMAIN, entry.entry_id)}
+    devices = dr.async_entries_for_config_entry(device_registry, entry.entry_id)
+    main = next((d for d in devices if d.identifiers == main_identifiers), None)
+    if main is None:
+        return
+    for device in devices:
+        if device is main:
+            continue
+        for entity in er.async_entries_for_device(
+            entity_registry, device.id, include_disabled_entities=True
+        ):
+            entity_registry.async_update_entity(entity.entity_id, device_id=main.id)
+        _LOGGER.info(f"Removing device {device.name}, it is no longer provided")
+        device_registry.async_remove_device(device.id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: SolakonConfigEntry) -> bool:

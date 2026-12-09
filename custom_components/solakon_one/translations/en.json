@@ -83,14 +83,6 @@
       }
     },
     "select": {
-      "eps_output": {
-        "name": "Output",
-        "state": {
-          "0": "Disable",
-          "2": "Emergency power supply",
-          "3": "Uninterrupted power supply"
-        }
-      },
       "remote_control_mode": {
         "name": "Remote control mode",
         "state": {
@@ -312,6 +304,9 @@
       }
     },
     "switch": {
+      "backup_outlet": {
+        "name": "Backup outlet"
+      },
       "home_assistant_control": {
         "name": "Home Assistant control"
       }

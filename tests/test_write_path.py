@@ -15,9 +15,9 @@ from custom_components.solakon_one.number import (
     NUMBER_ENTITY_DESCRIPTIONS,
     SolakonNumber,
 )
-from custom_components.solakon_one.select import (
-    SELECT_ENTITY_DESCRIPTIONS,
-    SolakonSelect,
+from custom_components.solakon_one.switch import (
+    BACKUP_OUTLET_DESCRIPTION,
+    BackupOutletSwitch,
 )
 
 
@@ -153,13 +153,14 @@ async def test_number_write_failure_reaches_the_caller(entry) -> None:
     entry.runtime_data.coordinator.async_request_refresh.assert_not_awaited()
 
 
-async def test_select_write_failure_reaches_the_caller(entry) -> None:
-    select = SolakonSelect(entry, {}, SELECT_ENTITY_DESCRIPTIONS[0])
+async def test_switch_write_failure_reaches_the_caller(entry) -> None:
+    switch = BackupOutletSwitch(entry, {}, BACKUP_OUTLET_DESCRIPTION)
 
     with pytest.raises(HomeAssistantError):
-        await select.async_select_option("2")
+        await switch.async_turn_on()
 
-    assert select.current_option is None
+    assert switch.is_on is None
+    entry.runtime_data.coordinator.async_request_refresh.assert_not_awaited()
 
 
 @pytest.mark.parametrize("language", ["en", "de"])
