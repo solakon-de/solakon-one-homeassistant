@@ -86,8 +86,8 @@ def async_remove_retired_entities(
 
 async def async_unload_entry(hass: HomeAssistant, entry: SolakonConfigEntry) -> bool:
     """Unload a config entry."""
-    await entry.runtime_data.control.async_release()
     if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        await entry.runtime_data.control.async_release()
         await entry.runtime_data.hub.async_close()
 
     return unload_ok

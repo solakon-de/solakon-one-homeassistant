@@ -507,3 +507,39 @@ async def test_release_tries_again_when_the_device_ignores_the_off() -> None:
     assert [w for w in hub.writes if w[0] == "remote_control"] == [
         ("remote_control", 0)
     ] * 3
+
+
+async def test_full_setpoint_waits_for_the_mode_on_the_device() -> None:
+    """The device ignores the mode write: -1200 W would discharge in mode 3."""
+    control, hub, coordinator = make_control(
+        {"remote_control": 3, "remote_timeout_countdown": 600, "remote_active_power": 0}
+    )
+    control.restore(enabled=True, setpoint=-1200)
+    hub.ignored.add("remote_control")
+
+    await poll(control, coordinator)
+
+    assert ("remote_active_power", -1200) not in hub.writes
+    assert hub.device["remote_active_power"] == -800
+
+    hub.ignored.clear()
+    await poll(control, coordinator)
+    assert hub.device == hub.device | {
+        "remote_control": 1,
+        "remote_active_power": -1200,
+    }
+
+
+async def test_off_changes_a_timeout_the_cache_does_not_show_yet() -> None:
+    """Switching on wrote 599, the cached poll still shows 600."""
+    control, hub, coordinator = make_control(
+        {"remote_control": 0, "remote_timeout_set": CONTROL_TIMEOUT}
+    )
+    await control.async_enable()
+    assert hub.device["remote_timeout_set"] == CONTROL_TIMEOUT - 1
+    coordinator.data = coordinator.data | {"remote_timeout_set": CONTROL_TIMEOUT}
+
+    await control.async_disable()
+
+    timeouts = [v for k, v in hub.writes if k == "remote_timeout_set"]
+    assert timeouts[-1] not in (CONTROL_TIMEOUT - 1, CONTROL_TIMEOUT)

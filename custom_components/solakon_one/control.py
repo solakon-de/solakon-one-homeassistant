@@ -83,6 +83,8 @@ class HomeAssistantControl:
         self._off_pending = False
         # Home Assistant stops or the entry unloads: no more writes but off
         self._released = False
+        # Last timeout written, the cached poll may not show it yet
+        self._last_timeout: int | None = None
 
     @callback
     def async_start(self) -> Callable[[], None]:
@@ -190,10 +192,15 @@ class HomeAssistantControl:
         return True
 
     async def _async_write_timeout(self, data: Mapping[str, Any] | None) -> None:
-        """Write the timeout, a different value than the device holds."""
-        current = data.get("remote_timeout_set") if data else None
-        timeout = CONTROL_TIMEOUT - 1 if current == CONTROL_TIMEOUT else CONTROL_TIMEOUT
+        """Write a timeout that differs from what the device holds."""
+        held = {data.get("remote_timeout_set") if data else None, self._last_timeout}
+        timeout = next(
+            t
+            for t in (CONTROL_TIMEOUT, CONTROL_TIMEOUT - 1, CONTROL_TIMEOUT - 2)
+            if t not in held
+        )
         await self._hub.async_write_value("remote_timeout_set", timeout)
+        self._last_timeout = timeout
 
     async def _async_write_mode(
         self, data: Mapping[str, Any] | None, value: int
@@ -250,6 +257,13 @@ class HomeAssistantControl:
             safe = max(-MAX_DISCHARGE_POWER, min(MAX_DISCHARGE_POWER, self.setpoint))
             await self._hub.async_write_value("remote_active_power", safe)
             await self._async_write_mode(data, CONTROL_REGISTER_VALUE)
+            # The firmware sometimes ignores a mode write: the full setpoint only
+            # once the device is in this direction, else the next poll tries again
+            fresh = await async_fresh_data(self._coordinator)
+            mode = fresh.get("remote_control") if fresh else None
+            if not isinstance(mode, int) or register_value_to_simple_mode(mode) != "1":
+                raise HomeAssistantError("Remote control did not switch on")
+            # Written again in any case: the mode write may reset it
             await self._hub.async_write_value("remote_active_power", self.setpoint)
             return
         countdown = data.get("remote_timeout_countdown")
