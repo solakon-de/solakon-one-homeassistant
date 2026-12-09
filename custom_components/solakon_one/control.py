@@ -89,15 +89,25 @@ class HomeAssistantControl:
         if self.enabled or self._off_pending:
             self._hass.async_create_task(self._async_sync_from_poll())
 
+    @property
+    def off_pending(self) -> bool:
+        """Return if remote control still has to be switched off."""
+        return self._off_pending
+
     @callback
     def restore(
-        self, enabled: bool | None = None, setpoint: float | None = None
+        self,
+        enabled: bool | None = None,
+        setpoint: float | None = None,
+        off_pending: bool | None = None,
     ) -> None:
         """Take over the state from before a restart, without writing."""
         if enabled is not None:
             self.enabled = enabled
         if setpoint is not None:
             self.setpoint = clamp_setpoint(setpoint)
+        if off_pending is not None:
+            self._off_pending = off_pending
 
     async def async_enable(self) -> None:
         """Hand the battery power to Home Assistant."""
@@ -156,16 +166,35 @@ class HomeAssistantControl:
 
     async def _async_sync_from_poll(self) -> None:
         async with discharge_lock(self._coordinator):
-            if self._released or self._coordinator.data is None:
+            if self._released:
                 return
             try:
                 if self.enabled:
-                    await self._async_sync(self._coordinator.data)
+                    if self._needs_write(self._coordinator.data):
+                        # The poll's data may be older than a write in between:
+                        # decide on what the device holds now
+                        data = await async_fresh_data(self._coordinator)
+                        if data is not None:
+                            await self._async_sync(data)
                 elif self._off_pending:
                     await self._async_write_off()
             except HomeAssistantError as err:
                 # Tried again on the next poll
                 _LOGGER.warning(f"Could not update Home Assistant control: {err}")
+
+    def _needs_write(self, data: Mapping[str, Any] | None) -> bool:
+        """Return if _async_sync would write anything for this data."""
+        if not data:
+            return True
+        remote_control = data.get("remote_control")
+        countdown = data.get("remote_timeout_countdown")
+        return (
+            not isinstance(remote_control, int)
+            or register_value_to_simple_mode(remote_control) != "1"
+            or not isinstance(countdown, (int, float))
+            or countdown < CONTROL_TIMEOUT - TIMEOUT_REFRESH_AFTER
+            or data.get("remote_active_power") != self.setpoint
+        )
 
     async def _async_sync(self, data: Mapping[str, Any]) -> None:
         """Write the registers that differ from the control state."""

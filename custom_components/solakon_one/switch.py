@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
 from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
 from .entity import SolakonEntity
 from .types import SolakonConfigEntry
@@ -35,6 +36,17 @@ async def async_setup_entry(
     )
 
 
+@dataclass
+class ControlStoredData(ExtraStoredData):
+    """A failed off write, kept so it is tried again after a restart."""
+
+    off_pending: bool
+
+    def as_dict(self) -> dict[str, Any]:
+        """Return the data to store."""
+        return {"off_pending": self.off_pending}
+
+
 class HomeAssistantControlSwitch(SolakonEntity, SwitchEntity, RestoreEntity):
     """Hands the battery power to Home Assistant while on.
 
@@ -58,6 +70,15 @@ class HomeAssistantControlSwitch(SolakonEntity, SwitchEntity, RestoreEntity):
         await super().async_added_to_hass()
         if (last := await self.async_get_last_state()) is not None:
             self._control.restore(enabled=last.state == STATE_ON)
+        if (extra := await self.async_get_last_extra_data()) is not None:
+            self._control.restore(
+                off_pending=bool(extra.as_dict().get("off_pending", False))
+            )
+
+    @property
+    def extra_restore_state_data(self) -> ControlStoredData:
+        """Store a pending off, so a restart doesn't forget it."""
+        return ControlStoredData(self._control.off_pending)
 
     @property
     def is_on(self) -> bool:

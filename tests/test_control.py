@@ -376,3 +376,52 @@ async def test_failed_off_is_tried_again_on_the_next_poll() -> None:
     assert hub.writes == [("remote_control", 0)]
     await poll(control, coordinator)
     assert hub.writes == [("remote_control", 0)]
+
+
+async def test_poll_decides_on_fresh_data_before_writing() -> None:
+    """The cache still says direction 1, the device was switched to 3 meanwhile."""
+    control, hub, coordinator = make_control(
+        {
+            "remote_control": 3,
+            "remote_timeout_countdown": 600,
+            "remote_active_power": -800,
+        }
+    )
+    control.restore(enabled=True, setpoint=-1200)
+    coordinator.data = ACTIVE_ON | {"remote_active_power": 0}
+
+    control._handle_update()
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+    assert hub.writes[0] == ("remote_active_power", -800)
+    assert ("remote_control", 1) in hub.writes
+
+
+async def test_poll_reads_nothing_when_nothing_differs() -> None:
+    control, hub, coordinator = make_control(dict(ACTIVE_ON))
+    control.restore(enabled=True)
+
+    await poll(control, coordinator)
+
+    coordinator.async_refresh.assert_not_awaited()
+    assert hub.writes == []
+
+
+async def test_pending_off_survives_a_restart() -> None:
+    control, hub, _ = make_control(dict(ACTIVE_ON))
+    control.restore(enabled=True)
+    hub.fail = True
+    with pytest.raises(HomeAssistantError):
+        await control.async_disable()
+    switch = HomeAssistantControlSwitch(
+        make_control_entry(control), {}, HOME_ASSISTANT_CONTROL_DESCRIPTION
+    )
+    stored = switch.extra_restore_state_data.as_dict()
+    assert stored == {"off_pending": True}
+
+    restarted, hub2, coordinator2 = make_control(dict(ACTIVE_ON))
+    restarted.restore(enabled=False, off_pending=stored["off_pending"])
+    await poll(restarted, coordinator2)
+
+    assert hub2.writes == [("remote_control", 0)]
