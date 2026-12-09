@@ -34,8 +34,12 @@ def no_state_write():
         yield
 
 
-# Switching off: the timeout changes first, then the mode
-OFF = [("remote_timeout_set", CONTROL_TIMEOUT), ("remote_control", 0)]
+# Switching off: 0 W, the timeout changes, then the mode
+OFF = [
+    ("remote_active_power", 0),
+    ("remote_timeout_set", CONTROL_TIMEOUT),
+    ("remote_control", 0),
+]
 
 
 ACTIVE_ON = {
@@ -510,6 +514,31 @@ async def test_release_tries_again_when_the_device_ignores_the_off() -> None:
     ] * 3
 
 
+async def test_off_the_device_ignored_leaves_no_power() -> None:
+    """On firmware 2.034 the timeout never ends a remote control left behind."""
+    control, hub, _ = make_control(ACTIVE_ON | {"remote_active_power": 800})
+    control.restore(enabled=True, setpoint=800)
+    hub.ignored.add("remote_control")
+
+    await control.async_release()
+
+    assert hub.device["remote_control"] == 1
+    assert hub.device["remote_active_power"] == 0
+
+
+async def test_failed_release_logs_an_error(caplog: pytest.LogCaptureFixture) -> None:
+    control, hub, _ = make_control(dict(ACTIVE_ON))
+    control.restore(enabled=True)
+    hub.fail = True
+
+    await control.async_release()
+
+    assert any(
+        r.levelname == "ERROR" and "remote control off" in r.message
+        for r in caplog.records
+    )
+
+
 async def test_full_setpoint_waits_for_the_mode_on_the_device() -> None:
     """The device ignores the mode write: -1200 W would discharge in mode 3."""
     control, hub, coordinator = make_control(
@@ -570,4 +599,9 @@ async def test_release_reads_the_device_before_writing() -> None:
 
     await control.async_release()
 
-    assert order[:3] == ["read", "remote_timeout_set", "remote_control"]
+    assert order[:4] == [
+        "read",
+        "remote_active_power",
+        "remote_timeout_set",
+        "remote_control",
+    ]

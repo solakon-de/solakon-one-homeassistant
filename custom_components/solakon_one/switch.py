@@ -40,8 +40,8 @@ async def async_setup_entry(
 class ControlStoredData(ExtraStoredData):
     """The control state, kept apart from the entity state.
 
-    The entity state can be saved as unavailable, and a failed off write has to
-    be tried again after a restart.
+    The entity state can be saved as unavailable, and a failed off write from a
+    running Home Assistant has to be tried again after a restart.
     """
 
     enabled: bool

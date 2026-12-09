@@ -150,6 +150,11 @@ class HomeAssistantControl:
                 await asyncio.sleep(RELEASE_RETRY_DELAY)
             if await self._async_try_off():
                 return
+        _LOGGER.error(
+            "Could not switch remote control off: the device stays in remote "
+            "control until it restarts or Home Assistant control is switched "
+            "off again"
+        )
 
     async def async_set_setpoint(self, value: float) -> None:
         """Set the power: positive discharges, negative charges."""
@@ -175,7 +180,11 @@ class HomeAssistantControl:
         self._off_pending = True
         # A fresh read first: it reconnects a closed connection, which writes
         # don't, and shows the timeout the device holds now
-        await self._async_write_mode(await async_fresh_data(self._coordinator), 0)
+        data = await async_fresh_data(self._coordinator)
+        # 0 W first: if the firmware ignores the off, the device holds 0 W
+        # instead of the setpoint (the timeout does not run on firmware 2.034)
+        await self._hub.async_write_value("remote_active_power", 0)
+        await self._async_write_mode(data, 0)
         data = await async_fresh_data(self._coordinator)
         remote_control = data.get("remote_control") if data else None
         if (
