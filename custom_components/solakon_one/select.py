@@ -9,7 +9,6 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import REGISTERS
 from .entity import SolakonEntity
 from .power_limit import (
     async_cap_remote_power,
@@ -20,18 +19,6 @@ from .remote_control import SIMPLE_MODES, register_value_to_simple_mode
 from .types import SolakonConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
-
-# Select entity definitions for Home Assistant
-SELECT_ENTITY_DESCRIPTIONS: tuple[SelectEntityDescription, ...] = (
-    SelectEntityDescription(
-        key="eps_output",
-        options=[
-            "0",  # Disable
-            "2",  # EPS Mode
-            "3",  # UPS Mode
-        ],
-    ),
-)
 
 # Raw remote control register for own automations, hidden by default. The
 # Solakon ONE ignores the controlled target, so only the direction is offered:
@@ -52,101 +39,16 @@ async def async_setup_entry(
     """Set up Solakon ONE select entities."""
     device_info = config_entry.runtime_data.hub.device_info
 
-    entities: list[SelectEntity] = []
-    entities.extend(
-        SolakonSelect(
-            config_entry,
-            device_info,
-            description,
-        )
-        for description in SELECT_ENTITY_DESCRIPTIONS
-        # Only create select entities for registers that exist and have rw flag
-        if description.key in REGISTERS and REGISTERS[description.key].get("rw", False)
-    )
-    # Special handling for remote_control_mode (virtual entity)
-    entities.append(
-        RemoteControlModeSelect(
-            config_entry,
-            device_info,
-            REMOTE_CONTROL_MODE_SELECT_ENTITY_DESCRIPTION,
-        )
-    )
-    if entities:
-        async_add_entities(entities, True)
-
-
-class SolakonSelect(SolakonEntity, SelectEntity):
-    """Representation of a Solakon ONE select entity."""
-
-    def __init__(
-        self,
-        config_entry: SolakonConfigEntry,
-        device_info: dict,
-        description: SelectEntityDescription,
-    ) -> None:
-        """Initialize the select entity."""
-        super().__init__(config_entry, device_info, description.key)
-        # Set entity description
-        self.entity_description = description
-
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
-        if (
-            self.coordinator.data
-            and self.entity_description.key in self.coordinator.data
-        ):
-            raw_value = self.coordinator.data[self.entity_description.key]
-
-            # raw_value is already processed by modbus.py (scaled if needed)
-            # For selects, it should be an integer
-            if isinstance(raw_value, (int, float)):
-                str_value = f"{int(raw_value)}"
-
-                # Convert numeric value to string option
-                if str_value in self.options:
-                    self._attr_current_option = str_value
-                    _LOGGER.debug(
-                        f"{self.entity_description.key}: raw_value={raw_value}, mapped to '{self._attr_current_option}'"
-                    )
-                else:
-                    _LOGGER.warning(
-                        f"Unknown value {str_value} for {self.entity_description.key}. Valid options: {self.options}"
-                    )
-                    self._attr_current_option = None  # type: ignore[assignment]
-            else:
-                _LOGGER.warning(
-                    f"Invalid value type for {self.entity_description.key}: {type(raw_value)}"
-                )
-                self._attr_current_option = None  # type: ignore[assignment]
-        else:
-            self._attr_current_option = None  # type: ignore[assignment]
-
-        self.async_write_ha_state()
-
-    async def async_select_option(self, option: str) -> None:
-        """Change the selected option."""
-        if option not in self.options:
-            _LOGGER.error(
-                f"Invalid option '{option}' for {self.entity_description.key}. Valid options: {self.options}"
+    async_add_entities(
+        [
+            RemoteControlModeSelect(
+                config_entry,
+                device_info,
+                REMOTE_CONTROL_MODE_SELECT_ENTITY_DESCRIPTION,
             )
-            return
-
-        _LOGGER.info(f"Setting {self.entity_description.key} to '{option}'")
-        await self._config_entry.runtime_data.hub.async_write_value(
-            self.entity_description.key, int(option)
-        )
-
-        # Update the state immediately (optimistic update)
-        self._attr_current_option = option
-        self.async_write_ha_state()
-        # Request coordinator to refresh data to confirm the change
-        await self.coordinator.async_request_refresh()
-
-    @property
-    def available(self) -> bool:
-        """Return if entity is available."""
-        return self.coordinator.last_update_success and self.current_option is not None
+        ],
+        True,
+    )
 
 
 class RemoteControlModeSelect(SolakonEntity, SelectEntity):

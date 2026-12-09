@@ -83,14 +83,6 @@
       }
     },
     "select": {
-      "eps_output": {
-        "name": "Steckdose",
-        "state": {
-          "0": "Aus",
-          "2": "Notstromversorgung",
-          "3": "Unterbrechungsfreie Stromversorgung"
-        }
-      },
       "remote_control_mode": {
         "name": "Modus fernsteuern",
         "state": {
@@ -312,6 +304,9 @@
       }
     },
     "switch": {
+      "backup_outlet": {
+        "name": "Notstrom-Steckdose"
+      },
       "home_assistant_control": {
         "name": "Steuerung durch Home Assistant"
       }

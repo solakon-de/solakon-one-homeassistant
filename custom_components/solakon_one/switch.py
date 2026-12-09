@@ -3,20 +3,34 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import logging
 from typing import Any
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
 from homeassistant.const import STATE_ON
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
 from .entity import SolakonEntity
 from .types import SolakonConfigEntry
 
+_LOGGER = logging.getLogger(__name__)
+
 HOME_ASSISTANT_CONTROL_DESCRIPTION = SwitchEntityDescription(
     key="home_assistant_control",
 )
+
+BACKUP_OUTLET_DESCRIPTION = SwitchEntityDescription(
+    key="backup_outlet",
+)
+
+# Register of the backup outlet (EPS output): 0 off, 2 EPS, 3 UPS. On the
+# Solakon ONE both EPS and UPS switch over in under 10 ms, so both count as on.
+BACKUP_OUTLET_REGISTER = "eps_output"
+BACKUP_OUTLET_OFF = 0
+BACKUP_OUTLET_ON = 2
+BACKUP_OUTLET_ON_VALUES = (2, 3)
 
 
 async def async_setup_entry(
@@ -25,14 +39,19 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Solakon ONE switch entities."""
+    device_info = config_entry.runtime_data.hub.device_info
     async_add_entities(
         [
             HomeAssistantControlSwitch(
                 config_entry,
-                config_entry.runtime_data.hub.device_info,
+                device_info,
                 HOME_ASSISTANT_CONTROL_DESCRIPTION,
             )
         ]
+    )
+    async_add_entities(
+        [BackupOutletSwitch(config_entry, device_info, BACKUP_OUTLET_DESCRIPTION)],
+        True,
     )
 
 
@@ -110,3 +129,61 @@ class HomeAssistantControlSwitch(SolakonEntity, SwitchEntity, RestoreEntity):
             await self._control.async_disable()
         finally:
             self.async_write_ha_state()
+
+
+class BackupOutletSwitch(SolakonEntity, SwitchEntity):
+    """Turns the backup outlet (EPS output) of the Solakon ONE on and off.
+
+    On writes EPS, off disables the outlet. UPS, set elsewhere (e.g. in the
+    Solakon app), counts as on.
+    """
+
+    def __init__(
+        self,
+        config_entry: SolakonConfigEntry,
+        device_info: dict,
+        description: SwitchEntityDescription,
+    ) -> None:
+        """Initialize the switch."""
+        super().__init__(config_entry, device_info, description.key)
+        self.entity_description = description
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Handle updated data from the coordinator."""
+        value = (self.coordinator.data or {}).get(BACKUP_OUTLET_REGISTER)
+        if value == BACKUP_OUTLET_OFF:
+            self._attr_is_on = False
+        elif value in BACKUP_OUTLET_ON_VALUES:
+            self._attr_is_on = True
+        else:
+            if value is not None:
+                _LOGGER.warning(f"Unknown value {value} for {BACKUP_OUTLET_REGISTER}")
+            self._attr_is_on = None
+        self.async_write_ha_state()
+
+    @property
+    def available(self) -> bool:
+        """Return if entity is available."""
+        return self.coordinator.last_update_success and self.is_on is not None
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Turn the backup outlet on (EPS)."""
+        await self._async_write(BACKUP_OUTLET_ON)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Turn the backup outlet off."""
+        await self._async_write(BACKUP_OUTLET_OFF)
+
+    async def _async_write(self, value: int) -> None:
+        """Write the register, raise if the device did not take it."""
+        _LOGGER.info(f"Setting {BACKUP_OUTLET_REGISTER} to {value}")
+        await self._config_entry.runtime_data.hub.async_write_value(
+            BACKUP_OUTLET_REGISTER, value
+        )
+
+        # Update the state immediately (optimistic update)
+        self._attr_is_on = value in BACKUP_OUTLET_ON_VALUES
+        self.async_write_ha_state()
+        # Request coordinator to refresh data to confirm the change
+        await self.coordinator.async_request_refresh()

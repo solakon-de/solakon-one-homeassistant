@@ -44,12 +44,6 @@
       }
     },
     "select": {
-      "eps_output": {
-        "default": "mdi:power-plug",
-        "state": {
-          "0": "mdi:power-plug-off"
-        }
-      },
       "remote_control_mode": {
         "default": "mdi:remote"
       }
@@ -136,6 +130,12 @@
       }
     },
     "switch": {
+      "backup_outlet": {
+        "default": "mdi:power-socket-de",
+        "state": {
+          "off": "mdi:power-plug-off"
+        }
+      },
       "home_assistant_control": {
         "default": "mdi:home-assistant",
         "state": {

@@ -22,11 +22,13 @@ from custom_components.solakon_one.number import (
 )
 from custom_components.solakon_one.select import (
     REMOTE_CONTROL_MODE_SELECT_ENTITY_DESCRIPTION,
-    SELECT_ENTITY_DESCRIPTIONS,
     RemoteControlModeSelect,
-    SolakonSelect,
 )
 from custom_components.solakon_one.sensor import SENSOR_ENTITY_DESCRIPTIONS
+from custom_components.solakon_one.switch import (
+    BACKUP_OUTLET_DESCRIPTION,
+    BackupOutletSwitch,
+)
 
 
 def _spans(batches):
@@ -200,7 +202,7 @@ def _entry(data: dict) -> MagicMock:
     "make",
     [
         lambda e: SolakonNumber(e, {}, NUMBER_ENTITY_DESCRIPTIONS[0]),
-        lambda e: SolakonSelect(e, {}, SELECT_ENTITY_DESCRIPTIONS[0]),
+        lambda e: BackupOutletSwitch(e, {}, BACKUP_OUTLET_DESCRIPTION),
         lambda e: RemoteControlModeSelect(
             e, {}, REMOTE_CONTROL_MODE_SELECT_ENTITY_DESCRIPTION
         ),
@@ -222,3 +224,8 @@ def test_control_registers_are_always_polled() -> None:
         "remote_timeout_set",
         "remote_timeout_countdown",
     } <= polling.CONTROL_KEYS
+
+
+def test_backup_outlet_register_is_always_polled() -> None:
+    """The switch reads it; there is no select for the register any more."""
+    assert "eps_output" in polling.CONTROL_KEYS

@@ -9,6 +9,18 @@ A complete Home Assistant custom integration for Solakon ONE devices using Modbu
 ## Changelog
 
 ### Latest Version
+**Backup outlet switch and a tidier device page:**
+- 🔌 **Backup outlet**: a switch turns the backup outlet (EPS) on and off, see
+  [Backup Outlet](#backup-outlet). It replaces the `Output` select: EPS and UPS work the
+  same on the Solakon ONE. The select's registry entry is removed on update; automations
+  that use it have to move to the `Backup outlet` switch.
+- 🔍 **Diagnostics**: voltages, currents, frequencies, temperatures, power factor, reactive
+  power and similar values moved to the Diagnostic section of the device page, so
+  Sensors only lists state of charge, power and energy. Entity IDs and history stay the
+  same; entities in the Diagnostic section don't appear on the automatically generated
+  Overview dashboard.
+- 📊 **Ready-made dashboard** to paste, see [Ready-Made Dashboard](#ready-made-dashboard).
+
 **Simpler battery control:**
 - 🎛️ **Home Assistant control**: one switch hands the battery to Home Assistant, one
   slider sets its power (positive = discharge up to 800 W, negative = charge up to
@@ -44,7 +56,7 @@ A complete Home Assistant custom integration for Solakon ONE devices using Modbu
 ### Device Control
 - **Battery Control**: hand the battery to Home Assistant and set its charge or
   discharge power with one slider
-- **EPS Output Control**: Switch between Disable, EPS Mode, and UPS Mode
+- **Backup Outlet**: turn the backup outlet (EPS) on and off with one switch
 - **Battery SoC Management**: Set minimum and maximum state of charge limits
 - **Raw remote control registers** for own automations (disabled by default)
 
@@ -56,6 +68,10 @@ A complete Home Assistant custom integration for Solakon ONE devices using Modbu
 
 ## Monitored Sensors
 
+On the device page, **Sensors** only lists what you'd normally look at: state of charge,
+power and energy. Voltages, currents, frequencies, temperatures, power factor, reactive
+power, cell voltages and similar values are listed under **Diagnostic**.
+
 ### Power Sensors
 - PV Power (total from all strings)
 - Active Power
@@ -63,11 +79,11 @@ A complete Home Assistant custom integration for Solakon ONE devices using Modbu
 - Load Power
 - Battery Power
 
-### Voltage & Current
-- PV1/PV2/PV3/PV4 Voltage & Current
-- Grid Phase Voltages (R/S/T)
+### Voltage & Current (diagnostic)
+- String 1-4 Voltage & Current
+- Grid Voltage and Frequency
 - Battery Voltage & Current
-- Load Voltage & Current
+- EPS (backup outlet) Voltage, Current & Frequency
 
 ### Energy Statistics
 
@@ -99,16 +115,16 @@ lifetime counters instead.
 - Battery Current
 - Battery State of Charge (SOC)
 - Battery State of Health (SOH)
-- BMS min/max temperature and min/max cell voltage: the current lowest and highest value
-  across all cells, not extremes over a time window
+- BMS min/max temperature and min/max cell voltage (diagnostic): the current lowest and
+  highest value across all cells, not extremes over a time window
 
 The Solakon ONE has one BMS that covers all connected battery modules, so SoC and SoH
 always describe the whole battery.
 
 ### System Information
-- Internal Temperature
-- Power Factor
-- Grid Frequency
+- Inverter Temperature (diagnostic)
+- Power Factor (diagnostic)
+- Grid Frequency (diagnostic)
 - Network Status
 - Available Import/Export Power: the power the device can currently take in or deliver,
   after derating (e.g. by battery temperature)
@@ -125,13 +141,14 @@ whether a meter is present at all.
 - Meter Connection State (Meter 1 / Meter 2) — enabled by default, reports whether the
   inverter sees a meter
 - Grid Meter Power (aggregated across meters; positive = export, negative = import)
-- Per meter: Power, Reactive Power, Apparent Power, Power Factor, Frequency
+- Per meter: Power; as diagnostics: Reactive Power, Apparent Power, Power Factor,
+  Frequency
 - Per meter and phase (R/S/T), as diagnostics: Voltage, Current, Power, Reactive
   Power, Apparent Power, Power Factor
 
 ### Control Status Sensors
 These sensors display the current values of controllable parameters:
-- EPS Output Mode (current mode: Disable/EPS/UPS)
+- Backup outlet (switch: on for EPS or UPS, off when disabled)
 - Minimum/Maximum/OnGrid SoC Settings
 - Operating mode (disabled by default)
 - Remote control status and remaining timeout (disabled by default)
@@ -198,6 +215,162 @@ All entities keep their entity IDs, custom names, and recorded history.
 - Default Modbus TCP port is 502
 - Device must be accessible from Home Assistant
 
+## Ready-Made Dashboard
+
+A dashboard with the most important entities, using only cards that come with Home
+Assistant:
+
+1. Go to Settings → Dashboards → **Add dashboard** → **New dashboard from scratch**, name
+   it e.g. "Solakon ONE" and open it
+2. Click the pencil (edit) icon, then the three dots menu → **Raw configuration editor**
+3. Replace the content with the YAML below and click **Save**
+
+```yaml
+title: Solakon ONE
+views:
+  - title: Solakon ONE
+    path: solakon-one
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: Control
+            icon: mdi:home-battery
+          - type: tile
+            entity: switch.solakon_one_home_assistant_control
+            name: Home Assistant control
+            grid_options:
+              columns: full
+          - type: entities
+            entities:
+              - entity: number.solakon_one_battery_power_discharge_charge
+                name: Battery power (+ discharge / - charge)
+              # Work mode, disabled by default: enable "Operating mode" on the
+              # device page first, then remove the # below
+              # - entity: sensor.solakon_one_operating_mode
+      - type: grid
+        cards:
+          - type: heading
+            heading: Battery
+            icon: mdi:battery
+          - type: gauge
+            entity: sensor.solakon_one_battery_state_of_charge
+            name: State of charge
+            min: 0
+            max: 100
+            severity:
+              green: 50
+              yellow: 20
+              red: 0
+          - type: tile
+            entity: sensor.solakon_one_battery_power
+            name: Power
+          - type: tile
+            entity: sensor.solakon_one_battery_charge_energy
+            name: Charge energy
+          - type: tile
+            entity: sensor.solakon_one_battery_discharge_energy
+            name: Discharge energy
+      - type: grid
+        cards:
+          - type: heading
+            heading: Solar and inverter
+            icon: mdi:solar-power
+          - type: tile
+            entity: sensor.solakon_one_pv_power
+            name: PV power
+          - type: tile
+            entity: sensor.solakon_one_active_power
+            name: AC power
+          - type: tile
+            entity: sensor.solakon_one_pv_energy
+            name: PV energy
+          - type: tile
+            entity: sensor.solakon_one_output_ac
+            name: Output (AC)
+          - type: tile
+            entity: sensor.solakon_one_charging_ac
+            name: Charging (AC)
+          - type: history-graph
+            hours_to_show: 24
+            entities:
+              - entity: sensor.solakon_one_pv_power
+                name: PV power
+              - entity: sensor.solakon_one_active_power
+                name: AC power
+              - entity: sensor.solakon_one_battery_power
+                name: Battery power
+      - type: grid
+        cards:
+          - type: heading
+            heading: Grid
+            icon: mdi:transmission-tower
+          - type: tile
+            entity: binary_sensor.solakon_one_grid
+            name: Grid
+          - type: tile
+            entity: sensor.solakon_one_grid_voltage
+            name: Voltage
+          - type: tile
+            entity: number.solakon_one_grid_export_power_limit
+            name: Export power limit
+          # With a meter or CT: enable "Grid meter power" on the device page
+          # first, then remove the # in the next two lines
+          # - type: tile
+          #   entity: sensor.solakon_one_grid_meter_power
+      - type: grid
+        cards:
+          - type: heading
+            heading: Backup outlet
+            icon: mdi:power-socket-de
+          - type: tile
+            entity: switch.solakon_one_backup_outlet
+            name: Backup outlet
+          - type: tile
+            entity: sensor.solakon_one_eps_power
+            name: Power
+```
+
+The entity IDs above are the ones a new installation gets when Home Assistant runs in
+English and the device is named "Solakon ONE". Home Assistant builds them once, when an
+entity is created, from the device name and the entity name. They are different if:
+
+- **Your device has another name**: replace `solakon_one_` with your device name in
+  lower case, with `_` instead of spaces and without accents, e.g. `solakon_one_office_`
+  for "Solakon ONE Office".
+- **Home Assistant runs in German**: the IDs are built from the German names, see the
+  table below.
+- **You installed the integration with an older version**: entity names changed over
+  time, and existing entities keep the ID they got when they were created.
+
+To look an ID up, open the entity (e.g. from the device page) → gear icon →
+**Entity ID**, or search under Settings → Devices & Services → **Entities**. In the raw
+configuration editor, replace each ID that differs. Cards with an ID that doesn't exist
+show a warning.
+
+| English (in the YAML above) | German |
+|---|---|
+| `switch.solakon_one_home_assistant_control` | `switch.solakon_one_steuerung_durch_home_assistant` |
+| `number.solakon_one_battery_power_discharge_charge` | `number.solakon_one_speicherleistung_entladen_laden` |
+| `sensor.solakon_one_operating_mode` | `sensor.solakon_one_betriebsart` |
+| `sensor.solakon_one_battery_state_of_charge` | `sensor.solakon_one_batterie_ladestand` |
+| `sensor.solakon_one_battery_power` | `sensor.solakon_one_batterie_leistung` |
+| `sensor.solakon_one_battery_charge_energy` | `sensor.solakon_one_batterie_ladeenergie` |
+| `sensor.solakon_one_battery_discharge_energy` | `sensor.solakon_one_batterie_entladeenergie` |
+| `sensor.solakon_one_pv_power` | `sensor.solakon_one_pv_leistung` |
+| `sensor.solakon_one_active_power` | `sensor.solakon_one_leistung` |
+| `sensor.solakon_one_pv_energy` | `sensor.solakon_one_pv_energie` |
+| `sensor.solakon_one_output_ac` | `sensor.solakon_one_ausgabe_ac` |
+| `sensor.solakon_one_charging_ac` | `sensor.solakon_one_ladung_ac` |
+| `binary_sensor.solakon_one_grid` | `binary_sensor.solakon_one_netz` |
+| `sensor.solakon_one_grid_voltage` | `sensor.solakon_one_netzspannung` |
+| `number.solakon_one_grid_export_power_limit` | `number.solakon_one_netz_ausgangsleistungsgrenze` |
+| `sensor.solakon_one_grid_meter_power` | `sensor.solakon_one_zahler_netzleistung` |
+| `switch.solakon_one_backup_outlet` | `switch.solakon_one_notstrom_steckdose` |
+| `sensor.solakon_one_eps_power` | `sensor.solakon_one_steckdose_leistung` |
+
 ## Device Control
 
 The integration provides control entities to manage your Solakon ONE device directly from Home Assistant.
@@ -247,16 +420,20 @@ automation:
           entity_id: switch.solakon_one_home_assistant_control
 ```
 
-### Select Entities
+### Backup Outlet
 
-**EPS Output Control**
-- Switch between operating modes:
-  - `Disable`: EPS output disabled
-  - `EPS Mode`: Emergency Power Supply mode
-  - `UPS Mode`: Uninterruptible Power Supply mode
+The **Backup outlet** switch turns the backup outlet (EPS) of the Solakon ONE on and off
+(register `46613`). On: the outlet keeps supplying power from the battery and PV when
+the grid fails, with a switchover in under 10 ms; in off-grid operation the battery is
+discharged down to `Minimum state of charge`. Off: the outlet is disabled.
 
-On the Solakon ONE, EPS Mode and UPS Mode work the same: switchover in under 10 ms; in
-off-grid operation the battery is discharged down to `Minimum SoC`.
+The device knows two modes for the outlet, EPS (emergency power supply) and UPS
+(uninterruptible power supply). On the Solakon ONE both work the same, so the switch
+turns the outlet on in EPS mode and also shows UPS (e.g. set in the Solakon app) as on.
+
+The switch replaces the former `Output` select (Disable / EPS / UPS). Its registry entry
+is removed on update; automations that used `select.select_option` on it have to use
+`switch.turn_on` / `switch.turn_off` on the `Backup outlet` switch instead.
 
 ### Number Entities
 
@@ -334,7 +511,7 @@ shown in the Solakon app or web portal.
 - **No data**: Check Modbus device ID (usually 1)
 - **Intermittent data**: Increase update interval if network is slow
 - **Missing sensors**: Some sensors only appear if hardware is present (e.g., battery sensors)
-- **Setting a value fails**: If the device does not accept a write or is not connected, the action (e.g. `number.set_value`, `select.select_option`) fails with an error instead of silently keeping the old value. The log shows the register address and the Modbus response.
+- **Setting a value fails**: If the device does not accept a write or is not connected, the action (e.g. `number.set_value`, `switch.turn_on`) fails with an error instead of silently keeping the old value. The log shows the register address and the Modbus response.
 
 ## Energy Dashboard Integration
 
@@ -475,48 +652,48 @@ automation:
     action:
       - service: number.set_value
         target:
-          entity_id: number.solakon_one_minimum_soc_control
+          entity_id: number.solakon_one_minimum_state_of_charge
         data:
           value: 20
       - service: number.set_value
         target:
-          entity_id: number.solakon_one_maximum_soc_control
+          entity_id: number.solakon_one_maximum_state_of_charge
         data:
           value: 100
 ```
 
-### Switch to EPS Mode on Grid Failure
+### Turn the Backup Outlet On When the Grid Fails
 ```yaml
 automation:
-  - alias: "Enable EPS Mode on Grid Loss"
+  - alias: "Enable the backup outlet on grid loss"
     trigger:
       - platform: state
-        entity_id: sensor.solakon_one_network_status
-        to: "0"  # Adjust based on your grid status values
+        entity_id: binary_sensor.solakon_one_grid
+        to: "off"
     action:
-      - service: select.select_option
+      - service: switch.turn_on
         target:
-          entity_id: select.solakon_one_eps_output_control
-        data:
-          option: "EPS Mode"
+          entity_id: switch.solakon_one_backup_outlet
 ```
 
 ## Device Control via Entities
 
-Device control is implemented using Home Assistant entities (Select and Number entities). Use these entities in your dashboards and automations:
+Device control is implemented using Home Assistant entities (Switch, Number and Select entities). Use these entities in your dashboards and automations:
 
 **Available Control Entities:**
 - `switch.solakon_one_home_assistant_control`: Hand the battery to Home Assistant
 - `number.solakon_one_battery_power_discharge_charge`: Battery power while Home Assistant controls it
-- `select.solakon_one_eps_output_control`: EPS/UPS mode selection
-- `number.solakon_one_minimum_soc_control`: Minimum battery SoC
-- `number.solakon_one_maximum_soc_control`: Maximum battery SoC
-- `number.solakon_one_minimum_soc_ongrid_control`: Minimum SoC when grid-connected
+- `switch.solakon_one_backup_outlet`: Backup outlet on/off
+- `number.solakon_one_minimum_state_of_charge`: Minimum battery SoC
+- `number.solakon_one_maximum_state_of_charge`: Maximum battery SoC
+- `number.solakon_one_minimum_state_of_charge_on_grid`: Minimum SoC when grid-connected
+- `number.solakon_one_grid_export_power_limit`: Grid export power limit
 - Raw remote control (disabled by default): `select.solakon_one_remote_control_mode`,
-  `number.solakon_one_remote_active_power_control`, `number.solakon_one_remote_timeout_control`
+  `number.solakon_one_remote_control_power`, `number.solakon_one_remote_control_timeout`
 
 The exact entity IDs depend on the device name and the language Home Assistant used
-when the entities were created; check them under Settings → Entities.
+when the entities were created, see [Ready-Made Dashboard](#ready-made-dashboard);
+check them under Settings → Entities.
 
 **Future Services (Planned):**
 - `solakon_one.refresh_data`: Manually refresh all sensor data
