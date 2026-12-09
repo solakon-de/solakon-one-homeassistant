@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import logging
 
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import entity_registry as er
 
-from .const import PLATFORMS
+from .const import DOMAIN, PLATFORMS
+from .control import HomeAssistantControl
 from .coordinator import SolakonDataCoordinator
 from .modbus import get_modbus_hub
 from .polling import polled_keys
@@ -39,7 +42,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: SolakonConfigEntry) -> b
     # for coordinators that are created with a config entry.
     await coordinator.async_refresh()
 
-    entry.runtime_data = SolakonData(hub=hub, coordinator=coordinator)
+    control = HomeAssistantControl(hass, hub, coordinator)
+    entry.runtime_data = SolakonData(hub=hub, coordinator=coordinator, control=control)
+    entry.async_on_unload(control.async_start())
+
+    async def async_release_on_stop(_: Event) -> None:
+        await control.async_release()
+
+    entry.async_on_unload(
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, async_release_on_stop)
+    )
+    async_remove_retired_entities(hass, entry)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
@@ -47,9 +60,34 @@ async def async_setup_entry(hass: HomeAssistant, entry: SolakonConfigEntry) -> b
     return True
 
 
+# Entities that are no longer provided. Their registry entries are removed, so
+# they don't stay behind as "no longer provided" on the device page.
+RETIRED_ENTITIES = (
+    ("number", "remote_reactive_power"),
+    ("number", "force_duration"),
+    ("number", "force_power"),
+    ("select", "force_mode"),
+)
+
+
+def async_remove_retired_entities(
+    hass: HomeAssistant, entry: SolakonConfigEntry
+) -> None:
+    """Remove the registry entries of entities this version no longer provides."""
+    registry = er.async_get(hass)
+    for platform, key in RETIRED_ENTITIES:
+        entity_id = registry.async_get_entity_id(
+            platform, DOMAIN, f"{entry.entry_id}_{key}"
+        )
+        if entity_id is not None:
+            _LOGGER.info(f"Removing {entity_id}, it is no longer provided")
+            registry.async_remove(entity_id)
+
+
 async def async_unload_entry(hass: HomeAssistant, entry: SolakonConfigEntry) -> bool:
     """Unload a config entry."""
     if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        await entry.runtime_data.control.async_release()
         await entry.runtime_data.hub.async_close()
 
     return unload_ok

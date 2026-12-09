@@ -27,8 +27,8 @@
       "battery_max_discharge_current": {
         "default": "mdi:battery-charging"
       },
-      "force_duration": {
-        "default": "mdi:timer-outline"
+      "control_power": {
+        "default": "mdi:home-battery"
       },
       "maximum_soc": {
         "default": "mdi:battery-high"
@@ -38,9 +38,6 @@
       },
       "minimum_soc_ongrid": {
         "default": "mdi:power-plug-battery-outline"
-      },
-      "remote_reactive_power": {
-        "default": "mdi:flash-outline"
       },
       "remote_timeout_set": {
         "default": "mdi:timer"
@@ -52,9 +49,6 @@
         "state": {
           "0": "mdi:power-plug-off"
         }
-      },
-      "force_mode": {
-        "default": "mdi:debug-step-over"
       },
       "remote_control_mode": {
         "default": "mdi:remote"
@@ -139,6 +133,14 @@
       },
       "total_pv_power": {
         "default": "mdi:solar-power"
+      }
+    },
+    "switch": {
+      "home_assistant_control": {
+        "default": "mdi:home-assistant",
+        "state": {
+          "off": "mdi:cellphone-cog"
+        }
       }
     }
   }

@@ -9,26 +9,26 @@ from homeassistant.components.number import (
     NumberMode,
     NumberDeviceClass,
     NumberEntityDescription,
+    RestoreNumber,
 )
 from homeassistant.const import (
     EntityCategory,
     PERCENTAGE,
     UnitOfElectricCurrent,
     UnitOfPower,
-    UnitOfReactivePower,
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import REGISTERS
+from .control import SETPOINT_MAX, SETPOINT_MIN
 from .entity import SolakonEntity
 from .power_limit import (
     MAX_CHARGE_POWER,
     MAX_DISCHARGE_POWER,
     async_validate_power,
     discharge_lock,
-    max_force_power,
 )
 from .types import SolakonConfigEntry
 
@@ -95,25 +95,20 @@ NUMBER_ENTITY_DESCRIPTIONS: tuple[NumberEntityDescription, ...] = (
         native_max_value=MAX_DISCHARGE_POWER,
         native_step=10,
     ),
+    # Raw remote control registers for own automations, hidden by default.
+    # The home_assistant_control switch and the battery power setpoint do the
+    # same without them.
     NumberEntityDescription(
         key="remote_active_power",
         mode=NumberMode.BOX,
         device_class=NumberDeviceClass.POWER,
         entity_category=EntityCategory.CONFIG,
         native_unit_of_measurement=UnitOfPower.WATT,
-        native_min_value=-100000,  # -100kW (charging/import)
-        native_max_value=MAX_DISCHARGE_POWER,  # discharging/export
-        native_step=100,
-    ),
-    NumberEntityDescription(
-        key="remote_reactive_power",
-        mode=NumberMode.BOX,
-        device_class=NumberDeviceClass.REACTIVE_POWER,
-        entity_category=EntityCategory.CONFIG,
-        native_unit_of_measurement=UnitOfReactivePower.VOLT_AMPERE_REACTIVE,
-        native_min_value=-100000,
-        native_max_value=100000,
-        native_step=100,
+        # The sign that discharges depends on the mode, see power_limit
+        native_min_value=-MAX_CHARGE_POWER,
+        native_max_value=MAX_CHARGE_POWER,
+        native_step=10,
+        entity_registry_enabled_default=False,
     ),
     NumberEntityDescription(
         key="remote_timeout_set",
@@ -122,30 +117,19 @@ NUMBER_ENTITY_DESCRIPTIONS: tuple[NumberEntityDescription, ...] = (
         entity_category=EntityCategory.CONFIG,
         native_unit_of_measurement=UnitOfTime.SECONDS,
         native_min_value=0,
-        native_max_value=3600,
-        native_step=10,
+        native_max_value=0xFFFF,
+        native_step=1,
+        entity_registry_enabled_default=False,
     ),
 )
 
-FORCE_DURATION_NUMBER_ENTITY_DESCRIPTION = NumberEntityDescription(
-    key="force_duration",
+CONTROL_POWER_NUMBER_ENTITY_DESCRIPTION = NumberEntityDescription(
+    key="control_power",
     mode=NumberMode.SLIDER,
-    device_class=NumberDeviceClass.DURATION,
-    entity_category=EntityCategory.CONFIG,
-    native_unit_of_measurement=UnitOfTime.MINUTES,
-    native_min_value=0,
-    native_max_value=1092,  # 65535 seconds = ~1092 minutes
-    native_step=1,
-)
-
-FORCE_POWER_NUMBER_ENTITY_DESCRIPTION = NumberEntityDescription(
-    key="force_power",
-    mode=NumberMode.BOX,
     device_class=NumberDeviceClass.POWER,
-    entity_category=EntityCategory.CONFIG,
     native_unit_of_measurement=UnitOfPower.WATT,
-    native_min_value=0,
-    native_max_value=MAX_CHARGE_POWER,  # Lowered to 800W while discharging, see ForcePowerNumber
+    native_min_value=SETPOINT_MIN,  # charging
+    native_max_value=SETPOINT_MAX,  # discharging
     native_step=10,
 )
 
@@ -169,20 +153,11 @@ async def async_setup_entry(
         # Only create number entities for registers that exist and have rw flag
         if description.key in REGISTERS and REGISTERS[description.key].get("rw", False)
     )
-    # Special handling for force_duration (virtual entity with minutes<->seconds conversion)
     entities.append(
-        ForceDurationNumber(
+        ControlPowerNumber(
             config_entry,
             device_info,
-            FORCE_DURATION_NUMBER_ENTITY_DESCRIPTION,
-        )
-    )
-    # Special handling for force_power (writes to both 46003 and 46005)
-    entities.append(
-        ForcePowerNumber(
-            config_entry,
-            device_info,
-            FORCE_POWER_NUMBER_ENTITY_DESCRIPTION,
+            CONTROL_POWER_NUMBER_ENTITY_DESCRIPTION,
         )
     )
     if entities:
@@ -254,12 +229,12 @@ class SolakonNumber(SolakonEntity, NumberEntity):
         return self.coordinator.last_update_success and self.native_value is not None
 
 
-class ForceDurationNumber(SolakonEntity, NumberEntity):
-    """Number entity for Force Mode Duration with minutes<->seconds conversion.
+class ControlPowerNumber(SolakonEntity, RestoreNumber):
+    """Battery power while Home Assistant controls the device.
 
-    This entity controls register 46002 (remote_timeout_set) but displays
-    the value in minutes for better user experience, while storing it in
-    seconds in the register.
+    Positive values discharge (up to 800 W), negative values charge (up to
+    1200 W). The value is kept while control is off and applied as soon as the
+    home_assistant_control switch is turned on.
     """
 
     def __init__(
@@ -268,138 +243,27 @@ class ForceDurationNumber(SolakonEntity, NumberEntity):
         device_info: dict,
         description: NumberEntityDescription,
     ) -> None:
-        """Initialize the force duration number entity."""
+        """Initialize the battery power setpoint."""
         super().__init__(config_entry, device_info, description.key)
-        # Set entity description
         self.entity_description = description
+        self._control = config_entry.runtime_data.control
 
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
-        if self.coordinator.data and "remote_timeout_set" in self.coordinator.data:
-            value_seconds = self.coordinator.data["remote_timeout_set"]
+    async def async_added_to_hass(self) -> None:
+        """Restore the setpoint from before the restart and follow the control."""
+        await super().async_added_to_hass()
+        if (last := await self.async_get_last_number_data()) is not None and (
+            last.native_value is not None
+        ):
+            self._control.restore(setpoint=last.native_value)
 
-            # Convert from seconds to minutes for display
-            if isinstance(value_seconds, (int, float)):
-                value_minutes = float(value_seconds) / 60.0
-                self._attr_native_value = round(
-                    value_minutes, 1
-                )  # Round to 1 decimal place
-                _LOGGER.debug(
-                    f"force_duration: Read value = {value_seconds}s = {self._attr_native_value} min"
-                )
-            else:
-                _LOGGER.warning(
-                    f"Invalid value type for remote_timeout_set: {type(value_seconds)}"
-                )
-                self._attr_native_value = None  # type: ignore[assignment]
-        else:
-            self._attr_native_value = None  # type: ignore[assignment]
-
-        self.async_write_ha_state()
+    @property
+    def native_value(self) -> float:
+        """Return the setpoint."""
+        return float(self._control.setpoint)
 
     async def async_set_native_value(self, value: float) -> None:
-        """Update the current value."""
-        # Convert from minutes to seconds for writing
-        value_seconds = round(value * 60)
-
-        _LOGGER.info(f"Setting force_duration to {value} min ({value_seconds}s)")
-        await self._config_entry.runtime_data.hub.async_write_value(
-            "remote_timeout_set", value_seconds
-        )
-
-        # Update the state immediately (optimistic update)
-        self._attr_native_value = float(value)
-        self.async_write_ha_state()
-        # Request coordinator to refresh data to confirm the change
-        await self.coordinator.async_request_refresh()
-
-    @property
-    def available(self) -> bool:
-        """Return if entity is available."""
-        return self.coordinator.last_update_success and self.native_value is not None
-
-
-class ForcePowerNumber(SolakonEntity, NumberEntity):
-    """Number entity for Force Mode Power.
-
-    This entity controls both registers 46003 (remote_active_power) and
-    46005 (remote_reactive_power), ensuring they always have the same
-    positive value as required by the force charge/discharge operation.
-    """
-
-    def __init__(
-        self,
-        config_entry: SolakonConfigEntry,
-        device_info: dict,
-        description: NumberEntityDescription,
-    ) -> None:
-        """Initialize the force power number entity."""
-        super().__init__(config_entry, device_info, description.key)
-        # Set entity description
-        self.entity_description = description
-
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
-        # Read from register 46003 (remote_active_power)
-        if self.coordinator.data and "remote_active_power" in self.coordinator.data:
-            value = self.coordinator.data["remote_active_power"]
-
-            # Always use absolute value (positive)
-            if isinstance(value, (int, float)):
-                self._attr_native_value = abs(float(value))
-                _LOGGER.debug(f"force_power: Read value = {self._attr_native_value}W")
-            else:
-                _LOGGER.warning(
-                    f"Invalid value type for remote_active_power: {type(value)}"
-                )
-                self._attr_native_value = None  # type: ignore[assignment]
-        else:
-            self._attr_native_value = None  # type: ignore[assignment]
-
-        self.async_write_ha_state()
-
-    @property
-    def native_max_value(self) -> float:
-        """Return the maximum value, which is lower while discharging."""
-        return float(max_force_power(self._remote_control_value))
-
-    @property
-    def _remote_control_value(self) -> object:
-        """Return the last known value of register 46001 (remote_control)."""
-        return (self.coordinator.data or {}).get("remote_control")
-
-    async def async_set_native_value(self, value: float) -> None:
-        """Update the current value."""
-        async with discharge_lock(self.coordinator):
-            await self._async_write_native_value(value)
-
-    async def _async_write_native_value(self, value: float) -> None:
-        """Write the value to the device if the discharge limit allows it."""
-        # Always use positive value
-        int_value = abs(int(value))
-
-        await async_validate_power(
-            self.coordinator, self.entity_description.key, int_value
-        )
-
-        _LOGGER.info(
-            f"Setting force_power to {int_value}W (writing to both 46003 and 46005)"
-        )
-
-        # Write to both registers 46003 and 46005
-        hub = self._config_entry.runtime_data.hub
-        await hub.async_write_value("remote_active_power", int_value)
-        await hub.async_write_value("remote_reactive_power", int_value)
-
-        # Update the state immediately (optimistic update)
-        self._attr_native_value = float(int_value)
-        self.async_write_ha_state()
-        # Request coordinator to refresh data to confirm the change
-        await self.coordinator.async_request_refresh()
-
-    @property
-    def available(self) -> bool:
-        """Return if entity is available."""
-        return self.coordinator.last_update_success and self.native_value is not None
+        """Set the battery power."""
+        try:
+            await self._control.async_set_setpoint(value)
+        finally:
+            self.async_write_ha_state()

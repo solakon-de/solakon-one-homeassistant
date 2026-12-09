@@ -20,6 +20,7 @@ PLATFORMS = [
     Platform.NUMBER,
     Platform.SELECT,
     Platform.SENSOR,
+    Platform.SWITCH,
 ]
 
 # fmt: off
@@ -181,7 +182,6 @@ REGISTERS: dict[str, dict[str, Any]] = {
     "remote_control": {"address": 46001, "count": 1, "type": "u16", "scale": 1, "rw": True},
     "remote_timeout_set": {"address": 46002, "count": 1, "type": "u16", "scale": 1, "unit": "s", "rw": True},
     "remote_active_power": {"address": 46003, "count": 2, "type": "i32", "scale": 1, "unit": "W", "rw": True},
-    "remote_reactive_power": {"address": 46005, "count": 2, "type": "i32", "scale": 1, "unit": "var", "rw": True},
     "remote_timeout_countdown": {"address": 46007, "count": 1, "type": "u16", "scale": 1, "unit": "s"},
 
     # Control Registers (Read/Write)

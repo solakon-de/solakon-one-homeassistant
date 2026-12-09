@@ -60,11 +60,8 @@
       "battery_max_discharge_current": {
         "name": "Maximum discharge current"
       },
-      "force_duration": {
-        "name": "Force mode duration"
-      },
-      "force_power": {
-        "name": "Force mode power"
+      "control_power": {
+        "name": "Battery power (+ discharge / - charge)"
       },
       "grid_export_power_limit": {
         "name": "Grid export power limit"
@@ -81,9 +78,6 @@
       "remote_active_power": {
         "name": "Remote control power"
       },
-      "remote_reactive_power": {
-        "name": "Remote control reactive power"
-      },
       "remote_timeout_set": {
         "name": "Remote control timeout"
       }
@@ -97,26 +91,12 @@
           "3": "Uninterrupted power supply"
         }
       },
-      "force_mode": {
-        "name": "Force mode",
-        "state": {
-          "0": "Disabled",
-          "1": "Force discharge",
-          "3": "Force charge"
-        }
-      },
       "remote_control_mode": {
         "name": "Remote control mode",
         "state": {
-          "0": "Disabled",
-          "1": "Inverter export (PV priority)",
-          "11": "Grid import",
-          "13": "Inverter export (Grid priority)",
-          "15": "Inverter import (Grid priority)",
-          "3": "Inverter import (PV priority)",
-          "5": "Battery discharge",
-          "7": "Battery charge",
-          "9": "Grid export"
+          "0": "Off",
+          "1": "Force discharge",
+          "3": "Force charge"
         }
       }
     },
@@ -280,13 +260,10 @@
       "operating_mode": {
         "name": "Operating mode",
         "state": {
-          "0": "Not set",
-          "1": "Self use",
-          "2": "Feed-in priority",
-          "3": "Backup",
-          "4": "Peak shaving",
-          "6": "Force charge",
-          "7": "Force discharge"
+          "0": "Self-consumption",
+          "1": "Feed-in",
+          "2": "Backup reserve",
+          "7": "Surplus"
         }
       },
       "power_factor": {
@@ -332,6 +309,11 @@
       },
       "total_pv_power": {
         "name": "PV power"
+      }
+    },
+    "switch": {
+      "home_assistant_control": {
+        "name": "Home Assistant control"
       }
     }
   },

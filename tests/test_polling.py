@@ -17,18 +17,12 @@ from custom_components.solakon_one.modbus import (
 )
 from custom_components.solakon_one.exceptions import ReadFailed
 from custom_components.solakon_one.number import (
-    FORCE_DURATION_NUMBER_ENTITY_DESCRIPTION,
-    FORCE_POWER_NUMBER_ENTITY_DESCRIPTION,
     NUMBER_ENTITY_DESCRIPTIONS,
-    ForceDurationNumber,
-    ForcePowerNumber,
     SolakonNumber,
 )
 from custom_components.solakon_one.select import (
-    FORCE_MODE_SELECT_ENTITY_DESCRIPTION,
     REMOTE_CONTROL_MODE_SELECT_ENTITY_DESCRIPTION,
     SELECT_ENTITY_DESCRIPTIONS,
-    ForceModeSelect,
     RemoteControlModeSelect,
     SolakonSelect,
 )
@@ -206,13 +200,10 @@ def _entry(data: dict) -> MagicMock:
     "make",
     [
         lambda e: SolakonNumber(e, {}, NUMBER_ENTITY_DESCRIPTIONS[0]),
-        lambda e: ForceDurationNumber(e, {}, FORCE_DURATION_NUMBER_ENTITY_DESCRIPTION),
-        lambda e: ForcePowerNumber(e, {}, FORCE_POWER_NUMBER_ENTITY_DESCRIPTION),
         lambda e: SolakonSelect(e, {}, SELECT_ENTITY_DESCRIPTIONS[0]),
         lambda e: RemoteControlModeSelect(
             e, {}, REMOTE_CONTROL_MODE_SELECT_ENTITY_DESCRIPTION
         ),
-        lambda e: ForceModeSelect(e, {}, FORCE_MODE_SELECT_ENTITY_DESCRIPTION),
     ],
 )
 def test_control_entities_without_value_are_unavailable(make) -> None:
@@ -221,3 +212,13 @@ def test_control_entities_without_value_are_unavailable(make) -> None:
         entity._handle_coordinator_update()
 
     assert not entity.available
+
+
+def test_control_registers_are_always_polled() -> None:
+    """Home Assistant control needs them even with all remote entities disabled."""
+    assert {
+        "remote_control",
+        "remote_active_power",
+        "remote_timeout_set",
+        "remote_timeout_countdown",
+    } <= polling.CONTROL_KEYS

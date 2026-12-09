@@ -10,18 +10,20 @@ from .binary_sensor import (
     SolakonBinarySensorEntityDescription,
 )
 from .const import REGISTERS
+from .control import REGISTER_KEYS
 from .number import NUMBER_ENTITY_DESCRIPTIONS
 from .select import SELECT_ENTITY_DESCRIPTIONS
 from .sensor import SENSOR_ENTITY_DESCRIPTIONS, SolakonSensorEntityDescription
 from .types import SolakonConfigEntry
 
-# Registers read by number and select entities; the remote control and force
-# mode selects read register remote_control.
+# Registers read by number and select entities, and those Home Assistant
+# control keeps up to date: the remote control mode select reads register
+# remote_control, the control also the remaining timeout.
 CONTROL_KEYS = {
     d.key
     for d in (*NUMBER_ENTITY_DESCRIPTIONS, *SELECT_ENTITY_DESCRIPTIONS)
     if d.key in REGISTERS
-} | {"remote_control"}
+} | set(REGISTER_KEYS)
 
 
 def polled_keys(hass: HomeAssistant, entry: SolakonConfigEntry) -> set[str]:

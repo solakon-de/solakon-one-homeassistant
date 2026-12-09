@@ -9,27 +9,22 @@ A complete Home Assistant custom integration for Solakon ONE devices using Modbu
 ## Changelog
 
 ### Latest Version
-**New Features:**
-- ✨ **Device Control Entities**: Control your Solakon ONE device directly from Home Assistant
-  - EPS Output Mode control (Disable/EPS/UPS)
-  - Remote Control Mode with 9 operating modes
-  - Battery SoC limits (Minimum/Maximum/OnGrid)
-  - Remote Active/Reactive Power control
-  - Remote timeout settings
-- 📊 **New Sensors**: Added control status sensors to monitor current device settings
-  - EPS Output Mode status
-  - Battery SoC limit settings
-  - Remote control status and commands
-  - Network status
-- ⚡ **Meter/CT Sensors**: Full Meter1/CT1 and Meter2/CT2 register blocks plus the
-  aggregated grid reading, so systems with an external meter or CT can see what the
-  meter measures (disabled by default, see [Meter / CT Sensors](#meter--ct-sensors))
-- 🔧 **Improved Energy Dashboard Integration**: Comprehensive documentation for battery integration workaround
-- 📖 **Documentation Updates**: Accurate Energy Dashboard integration guide with step-by-step battery setup
-
-**Bug Fixes:**
-- Fixed misleading documentation about Grid Import/Export sensors (they need a meter or CT — see [Grid Import/Export](#grid-importexport-requires-a-meter-or-ct))
-- Corrected Energy Dashboard integration instructions
+**Simpler battery control:**
+- 🎛️ **Home Assistant control**: one switch hands the battery to Home Assistant, one
+  slider sets its power (positive = discharge up to 800 W, negative = charge up to
+  1200 W). The integration keeps the remote control timeout alive on its own, see
+  [Battery Control](#battery-control).
+- 🧹 **Removed**: `Remote reactive power` (not needed by the Solakon ONE) and the
+  `Force mode` / `Force mode duration` / `Force mode power` entities. Their registry
+  entries are removed on update; automations that use them have to move to the new
+  switch and slider or to the raw remote control entities.
+- 🔧 **Raw remote control entities** (`Remote control mode`, `Remote active power`,
+  `Remote timeout`, `Remote timeout countdown`) stay for own automations and
+  zero-export integrations, but are disabled by default on new installations. The
+  mode only offers Off / Force discharge / Force charge: the Solakon ONE ignores the
+  controlled target, so the former 9 modes did the same as these three.
+- 🐛 **Fixes**: `Remote active power` accepts 1200 W for charging again (#322, #324);
+  the `Operating mode` sensor shows the modes the device actually reports.
 
 ### Previous Versions
 - Initial release with basic monitoring capabilities
@@ -47,14 +42,11 @@ A complete Home Assistant custom integration for Solakon ONE devices using Modbu
 - Grid metering via an external meter or CT (Meter1/CT1 and Meter2/CT2)
 
 ### Device Control
+- **Battery Control**: hand the battery to Home Assistant and set its charge or
+  discharge power with one slider
 - **EPS Output Control**: Switch between Disable, EPS Mode, and UPS Mode
-- **Remote Control Mode**: 9 different operating modes including:
-  - INV Discharge/Charge (PV Priority or AC First)
-  - Battery Discharge/Charge
-  - Grid Discharge/Charge
 - **Battery SoC Management**: Set minimum and maximum state of charge limits
-- **Remote Power Control**: Set active and reactive power commands
-- **Timeout Management**: Configure remote control timeout settings
+- **Raw remote control registers** for own automations (disabled by default)
 
 ### Integration
 - Full UI configuration support
@@ -141,9 +133,8 @@ whether a meter is present at all.
 These sensors display the current values of controllable parameters:
 - EPS Output Mode (current mode: Disable/EPS/UPS)
 - Minimum/Maximum/OnGrid SoC Settings
-- Remote Control Status
-- Remote Active/Reactive Power Commands
-- Remote Timeout Settings
+- Operating mode (disabled by default)
+- Remote control status and remaining timeout (disabled by default)
 
 ## Installation
 
@@ -211,6 +202,51 @@ All entities keep their entity IDs, custom names, and recorded history.
 
 The integration provides control entities to manage your Solakon ONE device directly from Home Assistant.
 
+### Battery Control
+
+Two entities are all you need to control the battery from Home Assistant:
+
+| Entity | What it does |
+|---|---|
+| **Home Assistant control** (switch) | Off: the device follows its own work mode and the energy plans of the Solakon app. On: it follows the slider below. |
+| **Battery power (+ discharge / - charge)** (number, W) | Positive values discharge (up to 800 W), negative values charge (up to 1200 W), 0 holds the battery. |
+
+While the switch is on, the integration keeps the device in remote control on its own:
+it checks the remote control registers on every poll and writes them again where they
+differ, for example after a restart of the device. You don't have to set a timeout.
+
+When Home Assistant stops or the integration is reloaded, it switches remote control
+off, so the device goes back to its own work mode and energy plans; after a restart the
+switch takes over again on the first poll. The switch and the slider keep their values
+across restarts of Home Assistant.
+
+> ⚠️ If Home Assistant crashes or loses the connection to the device while the switch is
+> on, the device keeps the last power until it is restarted or remote control is switched
+> off (e.g. in the Solakon app by changing the operating mode). The device has a remote
+> control timeout for this case, and the integration keeps it at 10 minutes, but on
+> inverter firmware 2.034 it does not count down.
+
+While Home Assistant control is on, the Solakon app's energy plans and modes have no
+effect, and the raw remote control entities below should not be used: the integration
+would overwrite them on the next poll.
+
+```yaml
+automation:
+  - alias: "Charge the battery with 1200 W at night"
+    trigger:
+      - platform: time
+        at: "02:00:00"
+    action:
+      - service: number.set_value
+        target:
+          entity_id: number.solakon_one_battery_power_discharge_charge
+        data:
+          value: -1200
+      - service: switch.turn_on
+        target:
+          entity_id: switch.solakon_one_home_assistant_control
+```
+
 ### Select Entities
 
 **EPS Output Control**
@@ -219,50 +255,8 @@ The integration provides control entities to manage your Solakon ONE device dire
   - `EPS Mode`: Emergency Power Supply mode
   - `UPS Mode`: Uninterruptible Power Supply mode
 
-**Remote Control Mode**
-- Control device operation with 9 modes:
-  - `Disabled`: Remote control off
-  - `INV Discharge (PV Priority)`: Inverter discharge with PV priority
-  - `INV Charge (PV Priority)`: Inverter charge with PV priority
-  - `Battery Discharge`: Direct battery discharge
-  - `Battery Charge`: Direct battery charge
-  - `Grid Discharge`: Grid-powered discharge
-  - `Grid Charge`: Grid-powered charge
-  - `INV Discharge (AC First)`: Inverter discharge with AC priority
-  - `INV Charge (AC First)`: Inverter charge with AC priority
-
-#### How remote control works
-
-Each mode is one value of register `46001`, built from three parts:
-
-| Part | Values |
-|---|---|
-| Enable | off / on |
-| Direction | *Discharge* (generation: power flows out of the device) / *Charge* (consumption: power flows into the device) |
-| Target, the point the power setpoint applies to | *INV … (PV Priority)*: the inverter's AC port, PV is used first · *Battery …*: the battery port · *Grid …*: the grid meter, needs a connected meter · *INV … (AC First)*: the AC port, with power from the AC side used first |
-
-The power setpoint is **Remote active power** (`46003`, in W, always positive; the direction
-comes from the mode). **Remote reactive power** (`46005`) is a reactive power command in var
-and is not needed for charging or discharging.
-
-**Remote timeout** (`46002`, seconds) is a safety net: the device counts it down
-(**Remote timeout countdown**, `46007`) and switches remote control off when it reaches 0.
-Whoever controls the device has to write the setpoint again before it runs out.
-
-Field reports ([#309](https://github.com/solakon-de/solakon-one-homeassistant/issues/309), [#41](https://github.com/solakon-de/solakon-one-homeassistant/issues/41)) show that writing the timeout can reset the mode and the power, and
-writing the mode can reset the power. Set them in this order:
-
-1. Remote timeout
-2. Remote control mode
-3. Remote active power
-
-and repeat at least the power (or the timeout) before the countdown ends. On some firmware
-versions the countdown has been reported to stay constant or remote control to switch itself
-off early ([#41](https://github.com/solakon-de/solakon-one-homeassistant/issues/41), [#270](https://github.com/solakon-de/solakon-one-homeassistant/issues/270)); this happens on the device, not in the integration.
-
-Energy plans and modes set in the Solakon app (e.g. *Smart meter mode*, *Überschussladen*)
-are not visible over Modbus. Settings changed here are applied on the device but are not
-shown in the Solakon app or web portal.
+On the Solakon ONE, EPS Mode and UPS Mode work the same: switchover in under 10 ms; in
+off-grid operation the battery is discharged down to `Minimum SoC`.
 
 ### Number Entities
 
@@ -271,16 +265,47 @@ shown in the Solakon app or web portal.
 - `Maximum SoC Control`: Set maximum battery state of charge (0-100%)
 - `Minimum SoC OnGrid Control`: Set minimum SoC when grid-connected (0-100%)
 
-**Remote Power Control**
-- `Remote Active Power Control`: Set active power command (-100000W to +800W)
-  - Negative values = charging/import
-  - Positive values = discharging/export
-- `Remote Reactive Power Control`: Set reactive power command (-100kVAR to +100kVAR, -800 to +800 while a discharge mode is active)
-- `Remote Timeout Control`: Set timeout for remote control commands (0-3600 seconds)
-- `Force mode power`: Power for force charge (up to 1200W) or force discharge (up to 800W)
+**Power Limit**
 - `Grid export power limit`: Maximum power that is exported to the grid (0-800W)
 
-> ⚠️ **Discharge limit**: The integration does not accept discharge settings above 800W. Values above 800W are rejected for the grid export power limit, for force mode power while discharging and for the remote power setpoints while a discharge mode is active. When a discharge mode is selected, the device is read first and remote power setpoints above 800W that are left over from charging are lowered to 800W before the mode is enabled. Charging up to 1200W is not affected. Values that are already stored on the device, or that are changed outside of Home Assistant (e.g. in the Solakon app), are not corrected.
+### Raw Remote Control (advanced)
+
+For own automations and zero-export integrations that control the registers
+themselves. These entities are disabled by default on new installations; enable them
+under Settings → Devices & Services → Solakon ONE → entities. Don't use them while
+Home Assistant control is on.
+
+| Entity | Register | Values |
+|---|---|---|
+| `Remote control mode` | `46001` | `Off`, `Force discharge` (positive power discharges), `Force charge` (positive power charges) |
+| `Remote active power` | `46003` | W, signed; the sign that discharges depends on the mode |
+| `Remote timeout` | `46002` | seconds, 0-65535 |
+| `Remote timeout countdown` | `46007` | seconds left (sensor) |
+
+How the Solakon ONE handles them (FoxESS, December 2026):
+- The mode's direction bit only sets the sign of the power: with `Force discharge`
+  positive values discharge and negative values charge, with `Force charge` the other
+  way round. The controlled target (AC, battery, grid) is ignored by the Solakon ONE.
+- A timeout of **0 switches remote control off immediately**. The countdown only
+  restarts when the timeout is written again. When it reaches 0, the device clears the
+  mode and the power and falls back to its work mode and energy plans. On inverter
+  firmware 2.034 the countdown does not run (tested December 2026): the remaining time
+  stays at the value written, and remote control stays on.
+- Recommended order: timeout, mode, power. Refresh the timeout before it runs out;
+  the power only needs to be written when it changes.
+- Field reports: the firmware sometimes ignores a write to the mode when the timeout
+  doesn't change with it. Write a different timeout before every mode write (e.g.
+  alternate between T and T - 1), wait about a second, then write the mode, and read
+  the mode back. Home Assistant control does this on its own.
+- While remote control is active it overrides the work mode and the energy plans.
+  Discharging stops at `Minimum SoC OnGrid`; charging can go up to 100 %.
+- None of these registers survives a restart of the device.
+
+Energy plans and modes set in the Solakon app (e.g. *Smart meter mode*, *Überschussladen*)
+are not visible over Modbus. Settings changed here are applied on the device but are not
+shown in the Solakon app or web portal.
+
+> ⚠️ **Discharge limit**: The integration does not accept discharge settings above 800W, for the grid export power limit, the battery power slider and the raw remote power (whichever sign discharges in the current mode). Before a remote control mode is enabled, the device is read first and a power setpoint above the limit of the new direction is lowered to 800W. Charging up to 1200W is not affected. Values that are already stored on the device, or that are changed outside of Home Assistant (e.g. in the Solakon app), are not corrected.
 
 > ⚠️ **Warning**: Modifying these settings can affect your system's operation. Make sure you understand what each setting does before changing it. Some settings may require the device to be in specific modes to take effect.
 
@@ -481,14 +506,17 @@ automation:
 Device control is implemented using Home Assistant entities (Select and Number entities). Use these entities in your dashboards and automations:
 
 **Available Control Entities:**
+- `switch.solakon_one_home_assistant_control`: Hand the battery to Home Assistant
+- `number.solakon_one_battery_power_discharge_charge`: Battery power while Home Assistant controls it
 - `select.solakon_one_eps_output_control`: EPS/UPS mode selection
-- `select.solakon_one_remote_control_mode`: Remote control mode selection
 - `number.solakon_one_minimum_soc_control`: Minimum battery SoC
 - `number.solakon_one_maximum_soc_control`: Maximum battery SoC
 - `number.solakon_one_minimum_soc_ongrid_control`: Minimum SoC when grid-connected
-- `number.solakon_one_remote_active_power_control`: Active power command
-- `number.solakon_one_remote_reactive_power_control`: Reactive power command
-- `number.solakon_one_remote_timeout_control`: Remote control timeout
+- Raw remote control (disabled by default): `select.solakon_one_remote_control_mode`,
+  `number.solakon_one_remote_active_power_control`, `number.solakon_one_remote_timeout_control`
+
+The exact entity IDs depend on the device name and the language Home Assistant used
+when the entities were created; check them under Settings → Entities.
 
 **Future Services (Planned):**
 - `solakon_one.refresh_data`: Manually refresh all sensor data
