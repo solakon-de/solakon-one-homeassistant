@@ -18,6 +18,7 @@ entry is unloaded.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable, Mapping
 from typing import Any, cast
@@ -47,6 +48,13 @@ SETPOINT_MIN, SETPOINT_MAX = cast(
 CONTROL_TIMEOUT = 600
 # The timeout is written again once it has counted down by this many seconds
 TIMEOUT_REFRESH_AFTER = 60
+# The firmware sometimes ignores a write to 46001 when 46002 doesn't change
+# with it (field reports, D4nte85/Solakon-One-Nulleinspeisung-integration):
+# the timeout alternates between CONTROL_TIMEOUT and one less before every mode
+# write, which follows after this many seconds.
+MODE_WRITE_DELAY = 1.0
+# Attempts to switch remote control off when Home Assistant stops
+RELEASE_ATTEMPTS = 3
 # Registers the control reads on every poll
 REGISTER_KEYS = (
     "remote_control",
@@ -129,11 +137,15 @@ class HomeAssistantControl:
     async def async_release(self) -> None:
         """Switch remote control off when Home Assistant stops, keep the state.
 
-        After a restart the restored switch takes control again on the first poll.
+        No poll follows, so the off write is tried a few times. After a restart
+        the restored switch takes control again on the first poll.
         """
         self._released = True
-        if self.enabled or self._off_pending:
-            await self._async_try_off()
+        if not (self.enabled or self._off_pending):
+            return
+        for _ in range(RELEASE_ATTEMPTS):
+            if await self._async_try_off():
+                return
 
     async def async_set_setpoint(self, value: float) -> None:
         """Set the power: positive discharges, negative charges."""
@@ -152,17 +164,44 @@ class HomeAssistantControl:
             await self._async_sync(data)
 
     async def _async_write_off(self) -> None:
-        """Write remote control off; keep trying on every poll until it worked."""
+        """Switch remote control off and check it on the device.
+
+        Until the device reads back off, every poll tries again.
+        """
         self._off_pending = True
-        await self._hub.async_write_value("remote_control", 0)
+        await self._async_write_mode(self._coordinator.data, 0)
+        data = await async_fresh_data(self._coordinator)
+        remote_control = data.get("remote_control") if data else None
+        if (
+            not isinstance(remote_control, int)
+            or register_value_to_simple_mode(remote_control) != "0"
+        ):
+            raise HomeAssistantError("Remote control did not switch off")
         self._off_pending = False
 
-    async def _async_try_off(self) -> None:
+    async def _async_try_off(self) -> bool:
+        """Switch remote control off, return if the device confirmed it."""
         try:
             async with discharge_lock(self._coordinator):
                 await self._async_write_off()
         except HomeAssistantError as err:
             _LOGGER.warning(f"Could not switch remote control off: {err}")
+            return False
+        return True
+
+    async def _async_write_timeout(self, data: Mapping[str, Any] | None) -> None:
+        """Write the timeout, a different value than the device holds."""
+        current = data.get("remote_timeout_set") if data else None
+        timeout = CONTROL_TIMEOUT - 1 if current == CONTROL_TIMEOUT else CONTROL_TIMEOUT
+        await self._hub.async_write_value("remote_timeout_set", timeout)
+
+    async def _async_write_mode(
+        self, data: Mapping[str, Any] | None, value: int
+    ) -> None:
+        """Write the remote control register after changing the timeout."""
+        await self._async_write_timeout(data)
+        await asyncio.sleep(MODE_WRITE_DELAY)
+        await self._hub.async_write_value("remote_control", value)
 
     async def _async_sync_from_poll(self) -> None:
         async with discharge_lock(self._coordinator):
@@ -192,7 +231,7 @@ class HomeAssistantControl:
             not isinstance(remote_control, int)
             or register_value_to_simple_mode(remote_control) != "1"
             or not isinstance(countdown, (int, float))
-            or countdown < CONTROL_TIMEOUT - TIMEOUT_REFRESH_AFTER
+            or countdown < CONTROL_TIMEOUT - 1 - TIMEOUT_REFRESH_AFTER
             or data.get("remote_active_power") != self.setpoint
         )
 
@@ -210,16 +249,15 @@ class HomeAssistantControl:
             _LOGGER.info("Starting remote control for Home Assistant control")
             safe = max(-MAX_DISCHARGE_POWER, min(MAX_DISCHARGE_POWER, self.setpoint))
             await self._hub.async_write_value("remote_active_power", safe)
-            await self._hub.async_write_value("remote_timeout_set", CONTROL_TIMEOUT)
-            await self._hub.async_write_value("remote_control", CONTROL_REGISTER_VALUE)
+            await self._async_write_mode(data, CONTROL_REGISTER_VALUE)
             await self._hub.async_write_value("remote_active_power", self.setpoint)
             return
         countdown = data.get("remote_timeout_countdown")
         if (
             not isinstance(countdown, (int, float))
-            or countdown < CONTROL_TIMEOUT - TIMEOUT_REFRESH_AFTER
+            or countdown < CONTROL_TIMEOUT - 1 - TIMEOUT_REFRESH_AFTER
         ):
-            await self._hub.async_write_value("remote_timeout_set", CONTROL_TIMEOUT)
+            await self._async_write_timeout(data)
         if data.get("remote_active_power") != self.setpoint:
             await self._hub.async_write_value("remote_active_power", self.setpoint)
 

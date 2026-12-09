@@ -38,13 +38,18 @@ async def async_setup_entry(
 
 @dataclass
 class ControlStoredData(ExtraStoredData):
-    """A failed off write, kept so it is tried again after a restart."""
+    """The control state, kept apart from the entity state.
 
+    The entity state can be saved as unavailable, and a failed off write has to
+    be tried again after a restart.
+    """
+
+    enabled: bool
     off_pending: bool
 
     def as_dict(self) -> dict[str, Any]:
         """Return the data to store."""
-        return {"off_pending": self.off_pending}
+        return {"enabled": self.enabled, "off_pending": self.off_pending}
 
 
 class HomeAssistantControlSwitch(SolakonEntity, SwitchEntity, RestoreEntity):
@@ -68,17 +73,24 @@ class HomeAssistantControlSwitch(SolakonEntity, SwitchEntity, RestoreEntity):
     async def async_added_to_hass(self) -> None:
         """Restore the state from before the restart and follow the control."""
         await super().async_added_to_hass()
-        if (last := await self.async_get_last_state()) is not None:
-            self._control.restore(enabled=last.state == STATE_ON)
         if (extra := await self.async_get_last_extra_data()) is not None:
+            stored = extra.as_dict()
             self._control.restore(
-                off_pending=bool(extra.as_dict().get("off_pending", False))
+                enabled=bool(stored.get("enabled", False)),
+                off_pending=bool(stored.get("off_pending", False)),
             )
+        elif (last := await self.async_get_last_state()) is not None:
+            self._control.restore(enabled=last.state == STATE_ON)
+
+    @property
+    def available(self) -> bool:
+        """Return True: the switch state lives in Home Assistant, not on the device."""
+        return True
 
     @property
     def extra_restore_state_data(self) -> ControlStoredData:
-        """Store a pending off, so a restart doesn't forget it."""
-        return ControlStoredData(self._control.off_pending)
+        """Store the control state, so a restart doesn't forget it."""
+        return ControlStoredData(self._control.enabled, self._control.off_pending)
 
     @property
     def is_on(self) -> bool:

@@ -293,6 +293,10 @@ How the Solakon ONE handles them (FoxESS, December 2026):
   stays at the value written, and remote control stays on.
 - Recommended order: timeout, mode, power. Refresh the timeout before it runs out;
   the power only needs to be written when it changes.
+- Field reports: the firmware sometimes ignores a write to the mode when the timeout
+  doesn't change with it. Write a different timeout before every mode write (e.g.
+  alternate between T and T - 1), wait about a second, then write the mode, and read
+  the mode back. Home Assistant control does this on its own.
 - While remote control is active it overrides the work mode and the energy plans.
   Discharging stops at `Minimum SoC OnGrid`; charging can go up to 100 %.
 - None of these registers survives a restart of the device.
