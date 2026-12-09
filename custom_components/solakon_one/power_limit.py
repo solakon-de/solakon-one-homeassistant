@@ -1,7 +1,7 @@
 """Discharge power limit for Solakon ONE integration.
 
 The device must never be commanded to output more than MAX_DISCHARGE_POWER.
-Charging is not affected by this limit.
+Charging is limited to MAX_CHARGE_POWER.
 """
 
 from __future__ import annotations
@@ -23,8 +23,8 @@ _LOGGER = logging.getLogger(__name__)
 MAX_DISCHARGE_POWER = 800  # W
 MAX_CHARGE_POWER = 1200  # W
 
-# Setpoints that are used as the power command while remote control is active
-REMOTE_POWER_KEYS = ("remote_active_power", "remote_reactive_power")
+# Setpoint that is used as the power command while remote control is active
+REMOTE_POWER_KEY = "remote_active_power"
 
 _LOCKS: WeakKeyDictionary[DataUpdateCoordinator, asyncio.Lock] = WeakKeyDictionary()
 
@@ -59,36 +59,31 @@ class RegisterWriter(Protocol):
         """Write multiple registers."""
 
 
-def is_discharge_mode(remote_control_value: object) -> bool:
-    """Return if the remote control register value commands a discharge.
+def setpoint_range(remote_control_value: object) -> tuple[int, int] | None:
+    """Return the allowed (min, max) of remote_active_power for a remote control value.
 
-    An unknown value counts as discharge, so that the limit applies.
+    Bit 1 of the remote control register only decides which sign discharges
+    (FoxESS 2026-12): with bit 1 = 0 positive values discharge and negative ones
+    charge, with bit 1 = 1 the other way round. The discharging side is limited
+    to MAX_DISCHARGE_POWER, the charging side to MAX_CHARGE_POWER. An unknown
+    value limits both sides, None means remote control is off.
     """
     if not isinstance(remote_control_value, (int, float)):
-        return True
+        return (-MAX_DISCHARGE_POWER, MAX_DISCHARGE_POWER)
     enabled, direction, _ = decode_remote_control(int(remote_control_value))
-    return enabled and direction == RemoteControlDirection.GENERATION
-
-
-def max_force_power(remote_control_value: object) -> int:
-    """Return the highest force mode power for the remote control register value."""
-    if is_discharge_mode(remote_control_value):
-        return MAX_DISCHARGE_POWER
-    return MAX_CHARGE_POWER
+    if not enabled:
+        return None
+    if direction == RemoteControlDirection.GENERATION:
+        return (-MAX_CHARGE_POWER, MAX_DISCHARGE_POWER)
+    return (-MAX_DISCHARGE_POWER, MAX_CHARGE_POWER)
 
 
 def power_range(key: str, remote_control_value: object) -> tuple[int, int] | None:
-    """Return the allowed (min, max) for a power setpoint, None if it is not limited.
-
-    remote_active_power is signed: positive values discharge. While a discharge
-    mode is active the magnitude is what counts, so both signs are limited.
-    """
+    """Return the allowed (min, max) for a power setpoint, None if it is not limited."""
     if key == "grid_export_power_limit":
         return (0, MAX_DISCHARGE_POWER)
-    if key == "force_power":
-        return (0, max_force_power(remote_control_value))
-    if key in REMOTE_POWER_KEYS and is_discharge_mode(remote_control_value):
-        return (-MAX_DISCHARGE_POWER, MAX_DISCHARGE_POWER)
+    if key == REMOTE_POWER_KEY:
+        return setpoint_range(remote_control_value)
     return None
 
 
@@ -127,41 +122,39 @@ def i32_to_words(value: int) -> list[int]:
 
 
 async def async_cap_remote_power(
-    hub: RegisterWriter, data: Mapping[str, Any] | None
+    hub: RegisterWriter, data: Mapping[str, Any] | None, remote_control_value: int
 ) -> None:
-    """Bring the remote power setpoints below the limit before a discharge starts.
+    """Bring the remote power setpoint into the range of a remote control value.
 
-    Has to run before a discharge mode is written to the remote control register,
-    because the setpoints may still hold a higher value from charging.
-    The data has to come from async_fresh_data.
+    Has to run before the value is written to the remote control register,
+    because the setpoint may still hold more than the limit from the other
+    direction. The data has to come from async_fresh_data.
     """
-    for key in REMOTE_POWER_KEYS:
-        value = data.get(key) if data else None
-        if not isinstance(value, (int, float)):
-            # Without the current setpoint a discharge above the limit can't be ruled out
-            _LOGGER.warning(
-                f"Discharge was not enabled because {key} could not be read from the device"
-            )
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="discharge_setpoint_unknown",
-                translation_placeholders={"key": key},
-            )
-
-        capped = max(-MAX_DISCHARGE_POWER, min(MAX_DISCHARGE_POWER, int(value)))
-        if capped == int(value):
-            continue
-
-        _LOGGER.info(
-            f"Limiting {key} from {value} to {capped} before discharge is enabled"
+    limits = setpoint_range(remote_control_value)
+    if limits is None:
+        return
+    key = REMOTE_POWER_KEY
+    value = data.get(key) if data else None
+    if not isinstance(value, (int, float)):
+        # Without the current setpoint a discharge above the limit can't be ruled out
+        _LOGGER.warning(
+            f"Discharge was not enabled because {key} could not be read from the device"
         )
-        address = cast(int, REGISTERS[key]["address"])
-        if not await hub.async_write_registers(address, i32_to_words(capped)):
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="discharge_setpoint_write_failed",
-                translation_placeholders={
-                    "key": key,
-                    "max": str(MAX_DISCHARGE_POWER),
-                },
-            )
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="discharge_setpoint_unknown",
+            translation_placeholders={"key": key},
+        )
+
+    capped = max(limits[0], min(limits[1], int(value)))
+    if capped == int(value):
+        return
+
+    _LOGGER.info(f"Limiting {key} from {value} to {capped} before discharge is enabled")
+    address = cast(int, REGISTERS[key]["address"])
+    if not await hub.async_write_registers(address, i32_to_words(capped)):
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="discharge_setpoint_write_failed",
+            translation_placeholders={"key": key, "max": str(MAX_DISCHARGE_POWER)},
+        )

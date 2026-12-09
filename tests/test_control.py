@@ -1,0 +1,323 @@
+"""Tests for Home Assistant control of the battery power."""
+
+import asyncio
+from typing import Any, cast
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+from homeassistant.exceptions import HomeAssistantError
+
+from custom_components.solakon_one.control import (
+    CONTROL_TIMEOUT,
+    HomeAssistantControl,
+    clamp_setpoint,
+)
+from custom_components.solakon_one.modbus import encode_register_value
+from custom_components.solakon_one.number import (
+    CONTROL_POWER_NUMBER_ENTITY_DESCRIPTION,
+    ControlPowerNumber,
+)
+from custom_components.solakon_one.switch import (
+    HOME_ASSISTANT_CONTROL_DESCRIPTION,
+    HomeAssistantControlSwitch,
+)
+
+
+@pytest.fixture(autouse=True)
+def no_state_write():
+    """Entities are not added to a hass instance, so there is no state machine."""
+    with patch("homeassistant.helpers.entity.Entity.async_write_ha_state"):
+        yield
+
+
+ACTIVE_ON = {
+    "remote_control": 1,
+    "remote_timeout_countdown": CONTROL_TIMEOUT - 5,
+    "remote_active_power": 0,
+}
+
+
+class FakeHub:
+    """Records the writes and applies them to the device registers."""
+
+    def __init__(self, device: dict[str, Any]) -> None:
+        self.device = device
+        self.writes: list[tuple[str, float]] = []
+        self.fail = False
+
+    async def async_write_value(self, key: str, value: float) -> None:
+        if self.fail:
+            raise HomeAssistantError("write failed")
+        # Encoded like the real hub, so out of range values fail here too
+        encode_register_value(key, value)
+        self.writes.append((key, value))
+        self.device[key] = value
+
+
+def make_control(device: dict[str, Any], cache: dict[str, Any] | None = None):
+    """Create a control whose coordinator reads the device on async_refresh."""
+    hub = FakeHub(device)
+    coordinator = MagicMock()
+    coordinator.data = dict(device if cache is None else cache)
+    coordinator.last_update_success = True
+    coordinator.async_request_refresh = AsyncMock()
+
+    async def refresh() -> None:
+        coordinator.data = dict(hub.device)
+
+    coordinator.async_refresh = AsyncMock(side_effect=refresh)
+    hass = MagicMock()
+    hass.async_create_task = lambda coro: asyncio.ensure_future(coro)
+    control = HomeAssistantControl(hass, cast(Any, hub), coordinator)
+    return control, hub, coordinator
+
+
+async def poll(control: HomeAssistantControl, coordinator: MagicMock) -> None:
+    """Let the control react to a poll and wait for its writes."""
+    coordinator.data = dict(control._hub.device)  # type: ignore[attr-defined]
+    control._handle_update()
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+
+async def test_enabling_starts_remote_control_with_the_setpoint() -> None:
+    control, hub, _ = make_control({"remote_control": 0, "remote_active_power": 1200})
+    control.restore(setpoint=-500)
+
+    await control.async_enable()
+
+    # The power first, so the mode never starts with an old value above the limit
+    assert hub.writes == [
+        ("remote_active_power", -500),
+        ("remote_timeout_set", CONTROL_TIMEOUT),
+        ("remote_control", 1),
+        ("remote_active_power", -500),
+    ]
+    assert control.enabled
+
+
+async def test_enabling_is_undone_when_the_device_cannot_be_written() -> None:
+    control, hub, _ = make_control({"remote_control": 0})
+    hub.fail = True
+
+    with pytest.raises(HomeAssistantError):
+        await control.async_enable()
+
+    assert not control.enabled
+
+
+async def test_enabling_fails_when_the_device_cannot_be_read() -> None:
+    control, hub, coordinator = make_control({"remote_control": 0})
+    coordinator.async_refresh = AsyncMock()
+    coordinator.last_update_success = False
+
+    with pytest.raises(HomeAssistantError):
+        await control.async_enable()
+
+    assert hub.writes == []
+    assert not control.enabled
+
+
+async def test_disabling_switches_remote_control_off() -> None:
+    control, hub, _ = make_control(dict(ACTIVE_ON))
+    control.restore(enabled=True)
+
+    await control.async_disable()
+
+    assert hub.writes == [("remote_control", 0)]
+    assert not control.enabled
+
+
+async def test_setpoint_is_written_only_while_enabled() -> None:
+    control, hub, _ = make_control(dict(ACTIVE_ON))
+
+    await control.async_set_setpoint(300)
+    assert hub.writes == []
+    assert control.setpoint == 300
+
+    control.restore(enabled=True)
+    await control.async_set_setpoint(-1200)
+    assert hub.writes == [("remote_active_power", -1200)]
+
+
+@pytest.mark.parametrize(
+    ("value", "setpoint"), [(1200, 800), (-5000, -1200), (-1200, -1200), (799.6, 800)]
+)
+def test_setpoint_stays_within_the_limits(value: float, setpoint: int) -> None:
+    assert clamp_setpoint(value) == setpoint
+
+
+async def test_poll_does_nothing_while_disabled() -> None:
+    control, hub, coordinator = make_control({"remote_control": 0})
+
+    await poll(control, coordinator)
+
+    assert hub.writes == []
+
+
+async def test_poll_leaves_a_fresh_timeout_alone() -> None:
+    control, hub, coordinator = make_control(dict(ACTIVE_ON))
+    control.restore(enabled=True)
+
+    await poll(control, coordinator)
+
+    assert hub.writes == []
+
+
+async def test_poll_refreshes_the_timeout_before_it_runs_out() -> None:
+    control, hub, coordinator = make_control(
+        ACTIVE_ON | {"remote_timeout_countdown": CONTROL_TIMEOUT - 120}
+    )
+    control.restore(enabled=True)
+
+    await poll(control, coordinator)
+
+    assert hub.writes == [("remote_timeout_set", CONTROL_TIMEOUT)]
+
+
+async def test_poll_starts_remote_control_again_after_a_device_restart() -> None:
+    """None of the remote control registers survives a restart of the device."""
+    control, hub, coordinator = make_control(
+        {"remote_control": 0, "remote_timeout_countdown": 0, "remote_active_power": 0}
+    )
+    control.restore(enabled=True, setpoint=400)
+
+    await poll(control, coordinator)
+
+    assert hub.writes == [
+        ("remote_active_power", 400),
+        ("remote_timeout_set", CONTROL_TIMEOUT),
+        ("remote_control", 1),
+        ("remote_active_power", 400),
+    ]
+
+
+async def test_poll_writes_a_setpoint_the_device_lost() -> None:
+    control, hub, coordinator = make_control(ACTIVE_ON | {"remote_active_power": 0})
+    control.restore(enabled=True, setpoint=250)
+
+    await poll(control, coordinator)
+
+    assert hub.writes == [("remote_active_power", 250)]
+
+
+async def test_poll_accepts_a_value_with_target_bits() -> None:
+    """The device ignores the target bits, 5 discharges like 1."""
+    control, hub, coordinator = make_control(ACTIVE_ON | {"remote_control": 5})
+    control.restore(enabled=True)
+
+    await poll(control, coordinator)
+
+    assert hub.writes == []
+
+
+async def test_poll_takes_over_from_another_mode() -> None:
+    """Someone set force charge with the raw entities while control is on."""
+    control, hub, coordinator = make_control(ACTIVE_ON | {"remote_control": 3})
+    control.restore(enabled=True, setpoint=100)
+
+    await poll(control, coordinator)
+
+    assert ("remote_control", 1) in hub.writes
+
+
+async def test_poll_failure_is_tried_again_later() -> None:
+    control, hub, coordinator = make_control({"remote_control": 0})
+    control.restore(enabled=True)
+    hub.fail = True
+
+    await poll(control, coordinator)
+
+    assert control.enabled
+    hub.fail = False
+    await poll(control, coordinator)
+    assert ("remote_control", 1) in hub.writes
+
+
+def make_control_entry(control: HomeAssistantControl) -> MagicMock:
+    entry = MagicMock()
+    entry.entry_id = "entry"
+    entry.runtime_data.control = control
+    entry.runtime_data.coordinator.last_update_success = True
+    return entry
+
+
+async def test_switch_follows_and_changes_the_control() -> None:
+    control, hub, _ = make_control({"remote_control": 0, "remote_active_power": 0})
+    switch = HomeAssistantControlSwitch(
+        make_control_entry(control), {}, HOME_ASSISTANT_CONTROL_DESCRIPTION
+    )
+
+    assert switch.is_on is False
+    await switch.async_turn_on()
+    assert switch.is_on is True
+    await switch.async_turn_off()
+    assert switch.is_on is False
+    assert hub.writes[-1] == ("remote_control", 0)
+
+
+async def test_switch_restores_the_state_without_writing() -> None:
+    control, hub, _ = make_control({"remote_control": 0})
+    switch = HomeAssistantControlSwitch(
+        make_control_entry(control), {}, HOME_ASSISTANT_CONTROL_DESCRIPTION
+    )
+    switch.hass = MagicMock()
+    last = MagicMock()
+    last.state = "on"
+
+    with (
+        patch.object(switch, "async_get_last_state", AsyncMock(return_value=last)),
+        patch(
+            "homeassistant.helpers.update_coordinator.CoordinatorEntity.async_added_to_hass",
+            AsyncMock(),
+        ),
+    ):
+        await switch.async_added_to_hass()
+
+    assert control.enabled
+    assert hub.writes == []
+
+
+async def test_power_number_shows_and_sets_the_setpoint() -> None:
+    control, hub, _ = make_control(dict(ACTIVE_ON))
+    control.restore(enabled=True)
+    number = ControlPowerNumber(
+        make_control_entry(control), {}, CONTROL_POWER_NUMBER_ENTITY_DESCRIPTION
+    )
+
+    await number.async_set_native_value(-700)
+
+    assert number.native_value == -700
+    assert hub.writes == [("remote_active_power", -700)]
+
+
+def test_power_number_range_is_charge_1200_and_discharge_800() -> None:
+    assert CONTROL_POWER_NUMBER_ENTITY_DESCRIPTION.native_min_value == -1200
+    assert CONTROL_POWER_NUMBER_ENTITY_DESCRIPTION.native_max_value == 800
+
+
+async def test_release_switches_remote_control_off_and_keeps_the_state() -> None:
+    control, hub, _ = make_control(dict(ACTIVE_ON))
+    control.restore(enabled=True)
+
+    await control.async_release()
+
+    assert hub.writes == [("remote_control", 0)]
+    # A restart takes over again on the first poll
+    assert control.enabled
+
+
+async def test_release_does_nothing_while_disabled() -> None:
+    control, hub, _ = make_control(dict(ACTIVE_ON))
+
+    await control.async_release()
+
+    assert hub.writes == []
+
+
+async def test_release_does_not_raise_when_the_device_is_gone() -> None:
+    control, hub, _ = make_control(dict(ACTIVE_ON))
+    control.restore(enabled=True)
+    hub.fail = True
+
+    await control.async_release()

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -14,13 +15,8 @@ from .power_limit import (
     async_cap_remote_power,
     async_fresh_data,
     discharge_lock,
-    is_discharge_mode,
 )
-from .remote_control import (
-    mode_to_register_value,
-    register_value_to_mode,
-    RemoteControlMode,
-)
+from .remote_control import SIMPLE_MODES, register_value_to_simple_mode
 from .types import SolakonConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
@@ -37,28 +33,14 @@ SELECT_ENTITY_DESCRIPTIONS: tuple[SelectEntityDescription, ...] = (
     ),
 )
 
-FORCE_MODE_SELECT_ENTITY_DESCRIPTION = SelectEntityDescription(
-    key="force_mode",
-    options=[
-        "0",  # Disabled
-        "1",  # Force Discharge
-        "3",  # Force Charge
-    ],
-)
-
+# Raw remote control register for own automations, hidden by default. The
+# Solakon ONE ignores the controlled target, so only the direction is offered:
+# "1" positive power discharges, "3" positive power charges.
 REMOTE_CONTROL_MODE_SELECT_ENTITY_DESCRIPTION = SelectEntityDescription(
     key="remote_control_mode",
-    options=[
-        "0",  # Disabled
-        "1",  # INV Discharge (PV Priority)
-        "3",  # INV Charge (PV Priority)
-        "5",  # Battery Discharge
-        "7",  # Battery Charge
-        "9",  # Grid Discharge
-        "11",  # Grid Charge
-        "13",  # INV Discharge (AC First)
-        "15",  # INV Charge (AC First)
-    ],
+    entity_category=EntityCategory.CONFIG,
+    entity_registry_enabled_default=False,
+    options=list(SIMPLE_MODES),
 )
 
 
@@ -87,14 +69,6 @@ async def async_setup_entry(
             config_entry,
             device_info,
             REMOTE_CONTROL_MODE_SELECT_ENTITY_DESCRIPTION,
-        )
-    )
-    # Special handling for force_mode (virtual entity)
-    entities.append(
-        ForceModeSelect(
-            config_entry,
-            device_info,
-            FORCE_MODE_SELECT_ENTITY_DESCRIPTION,
         )
     )
     if entities:
@@ -176,10 +150,10 @@ class SolakonSelect(SolakonEntity, SelectEntity):
 
 
 class RemoteControlModeSelect(SolakonEntity, SelectEntity):
-    """Special select entity for Remote Control Mode.
+    """Select entity for the remote control register 46001.
 
-    This entity translates between user-friendly mode names and the
-    bitfield register value for register 46001 (remote_control).
+    The options are the register values for off and the two directions; other
+    values the device holds are shown as the direction they act as.
     """
 
     def __init__(
@@ -202,22 +176,12 @@ class RemoteControlModeSelect(SolakonEntity, SelectEntity):
 
             if isinstance(raw_value, (int, float)):
                 register_value = int(raw_value)
-
-                # Convert register value to mode
-                mode = register_value_to_mode(register_value)
-                str_value = f"{int(mode)}"
-
-                # Convert mode value to string option
-                if str_value in self.options:
-                    self._attr_current_option = str_value
-                    _LOGGER.debug(
-                        f"Remote control mode: register={register_value:#06x}, mode={mode.name}, option='{self._attr_current_option}'"
-                    )
-                else:
-                    _LOGGER.warning(
-                        f"Unknown remote control mode value {str_value}. Valid modes: {self.options}"
-                    )
-                    self._attr_current_option = None  # type: ignore[assignment]
+                self._attr_current_option = register_value_to_simple_mode(
+                    register_value
+                )
+                _LOGGER.debug(
+                    f"Remote control mode: register={register_value:#06x}, option='{self._attr_current_option}'"
+                )
             else:
                 _LOGGER.warning(
                     f"Invalid value type for remote_control: {type(raw_value)}"
@@ -241,121 +205,21 @@ class RemoteControlModeSelect(SolakonEntity, SelectEntity):
             )
             return
 
-        # Get the mode enum value
-        mode_value = int(option)
-        mode = RemoteControlMode(mode_value)
+        # The options are the register values: on, with the direction in bit 1
+        register_value = int(option)
 
-        # Convert mode to register value
-        register_value = mode_to_register_value(mode)
-
-        # The power setpoints may hold more than the discharge limit from charging
-        if is_discharge_mode(register_value):
-            await async_cap_remote_power(
-                self._config_entry.runtime_data.hub,
-                await async_fresh_data(self.coordinator),
-            )
+        # The power setpoint may hold more than the limit of the new direction
+        await async_cap_remote_power(
+            self._config_entry.runtime_data.hub,
+            await async_fresh_data(self.coordinator),
+            register_value,
+        )
 
         _LOGGER.info(
-            f"Setting remote_control_mode to '{option}' (mode={mode.name}, register value={register_value:#06x})"
+            f"Setting remote_control_mode to '{option}' (register value={register_value:#06x})"
         )
         await self._config_entry.runtime_data.hub.async_write_value(
             self._register_key, register_value
-        )
-
-        # Update the state immediately (optimistic update)
-        self._attr_current_option = option
-        self.async_write_ha_state()
-        # Request coordinator to refresh data to confirm the change
-        await self.coordinator.async_request_refresh()
-
-    @property
-    def available(self) -> bool:
-        """Return if entity is available."""
-        return self.coordinator.last_update_success and self.current_option is not None
-
-
-class ForceModeSelect(SolakonEntity, SelectEntity):
-    """Special select entity for Force Mode (Force Charge/Discharge).
-
-    This entity provides a simplified interface for force charging/discharging
-    by controlling register 46001 (remote_control) with predefined values.
-    """
-
-    def __init__(
-        self,
-        config_entry: SolakonConfigEntry,
-        device_info: dict,
-        description: SelectEntityDescription,
-    ) -> None:
-        """Initialize the force mode select entity."""
-        super().__init__(config_entry, device_info, description.key)
-        self._register_key = "remote_control"
-        # Set entity description
-        self.entity_description = description
-
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
-        if self.coordinator.data and self._register_key in self.coordinator.data:
-            raw_value = self.coordinator.data[self._register_key]
-
-            if isinstance(raw_value, (int, float)):
-                register_value = int(raw_value)
-
-                # Check if the value matches one of our force modes
-                # Force modes: 0 (disabled), 1 (force discharge), 3 (force charge)
-                mode_value = register_value & 0b1111  # Lower 4 bits
-                str_value = f"{mode_value}"
-
-                if str_value in self.options:
-                    self._attr_current_option = str_value
-                    _LOGGER.debug(
-                        f"Force mode: register={register_value:#06x}, mode={str_value}, option='{self._attr_current_option}'"
-                    )
-                else:
-                    # Not a force mode (could be other remote control mode)
-                    self._attr_current_option = self.options[0]  # Default to "Disabled"
-                    _LOGGER.debug(
-                        f"Force mode: register={register_value:#06x} not a force mode, showing as Disabled"
-                    )
-            else:
-                _LOGGER.warning(
-                    f"Invalid value type for remote_control: {type(raw_value)}"
-                )
-                self._attr_current_option = None  # type: ignore[assignment]
-        else:
-            self._attr_current_option = None  # type: ignore[assignment]
-
-        self.async_write_ha_state()
-
-    async def async_select_option(self, option: str) -> None:
-        """Change the selected option."""
-        async with discharge_lock(self.coordinator):
-            await self._async_write_option(option)
-
-    async def _async_write_option(self, option: str) -> None:
-        """Write the option to the device, limited to the discharge power limit."""
-        if option not in self.options:
-            _LOGGER.error(
-                f"Invalid option '{option}' for force_mode. Valid options: {self.options}"
-            )
-            return
-
-        # Get the mode value (0, 1, or 3)
-        mode_value = int(option)
-
-        # The power setpoints may hold more than the discharge limit from charging
-        if is_discharge_mode(mode_value):
-            await async_cap_remote_power(
-                self._config_entry.runtime_data.hub,
-                await async_fresh_data(self.coordinator),
-            )
-
-        _LOGGER.info(
-            f"Setting force_mode to '{option}' (register value={mode_value:#06x})"
-        )
-        await self._config_entry.runtime_data.hub.async_write_value(
-            self._register_key, mode_value
         )
 
         # Update the state immediately (optimistic update)

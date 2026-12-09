@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from homeassistant.config_entries import ConfigEntry
 
+from .control import HomeAssistantControl
 from .coordinator import SolakonDataCoordinator
 from .modbus import SolakonModbusHub
 
@@ -14,6 +15,7 @@ class SolakonData:
 
     hub: SolakonModbusHub
     coordinator: SolakonDataCoordinator
+    control: HomeAssistantControl
 
 
 type SolakonConfigEntry = ConfigEntry[SolakonData]

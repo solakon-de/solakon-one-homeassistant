@@ -12,9 +12,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from custom_components.solakon_one.const import REGISTERS
 from custom_components.solakon_one.modbus import SolakonModbusHub
 from custom_components.solakon_one.number import (
-    FORCE_DURATION_NUMBER_ENTITY_DESCRIPTION,
     NUMBER_ENTITY_DESCRIPTIONS,
-    ForceDurationNumber,
     SolakonNumber,
 )
 from custom_components.solakon_one.select import (
@@ -153,15 +151,6 @@ async def test_number_write_failure_reaches_the_caller(entry) -> None:
 
     assert number.native_value is None
     entry.runtime_data.coordinator.async_request_refresh.assert_not_awaited()
-
-
-async def test_force_duration_write_failure_reaches_the_caller(entry) -> None:
-    number = ForceDurationNumber(entry, {}, FORCE_DURATION_NUMBER_ENTITY_DESCRIPTION)
-
-    with pytest.raises(HomeAssistantError):
-        await number.async_set_native_value(5)
-
-    assert number.native_value is None
 
 
 async def test_select_write_failure_reaches_the_caller(entry) -> None:

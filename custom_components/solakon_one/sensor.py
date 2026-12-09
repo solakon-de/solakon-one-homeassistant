@@ -41,7 +41,10 @@ def format_version(value: int) -> str:
     return f"{value >> 8}.{value & 0xFF:03}"
 
 
-OPERATING_MODES = ["0", "1", "2", "3", "4", "6", "7"]
+# Work mode register 49203 as the Solakon ONE reads it back. Its values are one
+# lower than in the Modbus protocol (FoxESS 2026-12): 0 self-consumption,
+# 1 feed-in, 2 backup reserve, 7 surplus (EasyMode).
+OPERATING_MODES = ["0", "1", "2", "7"]
 
 
 def operating_mode(value: Any) -> str | None:
@@ -559,6 +562,7 @@ SENSOR_ENTITY_DESCRIPTIONS: tuple[SolakonSensorEntityDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         device_class=SensorDeviceClass.DURATION,
         entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
         native_unit_of_measurement=UnitOfTime.SECONDS,
         suggested_display_precision=0,
     ),

@@ -50,36 +50,6 @@ class RemoteControlMode(IntEnum):
     )
 
 
-def encode_remote_control(
-    enabled: bool,
-    direction: RemoteControlDirection,
-    target: RemoteControlTarget,
-) -> int:
-    """Encode remote control register value from components.
-
-    Register 46001 bit structure:
-    - Bit 0: Remote control enable (0=Disable, 1=Enable)
-    - Bit 1: Direction (0=power-generation, 1=power-consumption)
-    - Bits 3:2: Controlled target (00=AC, 01=Battery, 10=Grid, 11=AC grid first)
-    - Bits 15:4: Reserved (should be 0)
-
-    Args:
-        enabled: Whether remote control is enabled
-        direction: Power direction (generation or consumption)
-        target: Control target (AC, Battery, Grid, or AC with grid first)
-
-    Returns:
-        16-bit register value
-    """
-    value = 0
-    if enabled:
-        value |= 0b0001  # Bit 0: Enable
-    if direction == RemoteControlDirection.CONSUMPTION:
-        value |= 0b0010  # Bit 1: Direction
-    value |= (target & 0b11) << 2  # Bits 3:2: Target
-    return value
-
-
 def decode_remote_control(
     value: int,
 ) -> tuple[bool, RemoteControlDirection, RemoteControlTarget]:
@@ -95,27 +65,6 @@ def decode_remote_control(
     direction = RemoteControlDirection((value >> 1) & 0b0001)
     target = RemoteControlTarget((value >> 2) & 0b0011)
     return enabled, direction, target
-
-
-def mode_to_register_value(mode: RemoteControlMode) -> int:
-    """Convert a RemoteControlMode to register value.
-
-    Args:
-        mode: The remote control mode
-
-    Returns:
-        16-bit register value for register 46001
-    """
-    if mode == RemoteControlMode.DISABLED:
-        return 0
-
-    # Extract components from mode value
-    # Mode values are structured as: (target << 2) | (direction << 1) | enabled
-    enabled = True
-    direction = RemoteControlDirection((mode >> 1) & 0b0001)
-    target = RemoteControlTarget((mode >> 2) & 0b0011)
-
-    return encode_remote_control(enabled, direction, target)
 
 
 def register_value_to_mode(value: int) -> RemoteControlMode:
@@ -140,24 +89,14 @@ def register_value_to_mode(value: int) -> RemoteControlMode:
         return RemoteControlMode.DISABLED
 
 
-def get_mode_description(mode: RemoteControlMode) -> str:
-    """Get a human-readable description of the mode.
+# The Solakon ONE ignores the controlled target (bits 3:2, FoxESS 2026-12):
+# remote control only knows off, positive = discharge and positive = charge.
+SIMPLE_MODES = ("0", "1", "3")
 
-    Args:
-        mode: The remote control mode
 
-    Returns:
-        Description string
-    """
-    descriptions = {
-        RemoteControlMode.DISABLED: "Disabled",
-        RemoteControlMode.INV_DISCHARGE_PV_PRIORITY: "INV Discharge (PV Priority)",
-        RemoteControlMode.INV_CHARGE_PV_PRIORITY: "INV Charge (PV Priority)",
-        RemoteControlMode.BATTERY_DISCHARGE: "Battery Discharge",
-        RemoteControlMode.BATTERY_CHARGE: "Battery Charge",
-        RemoteControlMode.GRID_DISCHARGE: "Grid Discharge",
-        RemoteControlMode.GRID_CHARGE: "Grid Charge",
-        RemoteControlMode.INV_DISCHARGE_AC_FIRST: "INV Discharge (AC First)",
-        RemoteControlMode.INV_CHARGE_AC_FIRST: "INV Charge (AC First)",
-    }
-    return descriptions.get(mode, "Unknown")
+def register_value_to_simple_mode(value: int) -> str:
+    """Return the simple mode ("0", "1" or "3") a register value acts as."""
+    enabled, direction, _ = decode_remote_control(value)
+    if not enabled:
+        return "0"
+    return "3" if direction == RemoteControlDirection.CONSUMPTION else "1"
