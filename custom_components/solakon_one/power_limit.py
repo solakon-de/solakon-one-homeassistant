@@ -63,7 +63,7 @@ def setpoint_range(remote_control_value: object) -> tuple[int, int] | None:
     """Return the allowed (min, max) of remote_active_power for a remote control value.
 
     Bit 1 of the remote control register only decides which sign discharges
-    (FoxESS 2026-12): with bit 1 = 0 positive values discharge and negative ones
+    (2026-12): with bit 1 = 0 positive values discharge and negative ones
     charge, with bit 1 = 1 the other way round. The discharging side is limited
     to MAX_DISCHARGE_POWER, the charging side to MAX_CHARGE_POWER. An unknown
     value limits both sides, None means remote control is off.

@@ -6,7 +6,7 @@ power setpoint: positive values discharge, negative values charge.
 The device needs three registers for that: remote control (46001), the
 timeout (46002) and the power (46003). The timeout counts down and switches
 remote control off at 0, which also clears 46001 and 46003; only writing 46002
-restarts it. None of them survives a restart of the device (FoxESS 2026-12).
+restarts it. None of them survives a restart of the device (2026-12).
 
 So on every poll the registers are checked and written again where they
 differ. A short timeout is meant to make the device fall back to its own work

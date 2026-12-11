@@ -89,7 +89,7 @@ def register_value_to_mode(value: int) -> RemoteControlMode:
         return RemoteControlMode.DISABLED
 
 
-# The Solakon ONE ignores the controlled target (bits 3:2, FoxESS 2026-12):
+# The Solakon ONE ignores the controlled target (bits 3:2, 2026-12):
 # remote control only knows off, positive = discharge and positive = charge.
 SIMPLE_MODES = ("0", "1", "3")
 
