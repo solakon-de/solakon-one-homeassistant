@@ -42,7 +42,7 @@ def format_version(value: int) -> str:
 
 
 # Work mode register 49203 as the Solakon ONE reads it back. Its values are one
-# lower than in the Modbus protocol (FoxESS 2026-12): 0 self-consumption,
+# lower than in the Modbus protocol (2026-12): 0 self-consumption,
 # 1 feed-in, 2 backup reserve, 7 surplus (EasyMode).
 OPERATING_MODES = ["0", "1", "2", "7"]
 

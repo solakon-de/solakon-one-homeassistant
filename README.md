@@ -495,7 +495,7 @@ Home Assistant control is on.
 | `Remote timeout` | `46002` | seconds, 0-65535 |
 | `Remote timeout countdown` | `46007` | seconds left (sensor) |
 
-How the Solakon ONE handles them (FoxESS, December 2026):
+How the Solakon ONE handles them (December 2026):
 - The mode's direction bit only sets the sign of the power: with `Force discharge`
   positive values discharge and negative values charge, with `Force charge` the other
   way round. The controlled target (AC, battery, grid) is ignored by the Solakon ONE.
