@@ -238,3 +238,28 @@ def test_dashboard_table_has_the_german_ids() -> None:
     assert {en_id for en_id, _ in rows} == set(
         ENTITY_ID.findall(section[: section.index("```\n", 10)])
     )
+
+
+def test_cold_weather_automation_uses_real_ids() -> None:
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    start = readme.index("### Cold Weather\n")
+    section = readme[start : readme.index("### Backup Outlet\n", start)]
+    used = set(ENTITY_ID.findall(section))
+    ids = fresh_entity_ids("en")
+
+    assert used == {
+        "sensor.solakon_one_battery_min_temperature",
+        "switch.solakon_one_home_assistant_control",
+    }
+    assert all(ids[i].entity_registry_enabled_default for i in used)
+
+
+def test_force_charge_request_is_opt_in() -> None:
+    """Only read once enabled: the register is untested on most firmware."""
+    d = description("binary_sensor", "bms1_force_charge")
+
+    assert not d.entity_registry_enabled_default
+    assert d.entity_category is EntityCategory.DIAGNOSTIC
+    assert d.value_fn is not None
+    assert d.value_fn(1) is True
+    assert d.value_fn(0) is False
