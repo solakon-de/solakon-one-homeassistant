@@ -1,6 +1,12 @@
 {
   "entity": {
     "binary_sensor": {
+      "bms1_force_charge": {
+        "default": "mdi:battery-outline",
+        "state": {
+          "on": "mdi:battery-alert-variant-outline"
+        }
+      },
       "grid_status": {
         "default": "mdi:transmission-tower-off",
         "state": {

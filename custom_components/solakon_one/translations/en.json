@@ -43,6 +43,9 @@
   },
   "entity": {
     "binary_sensor": {
+      "bms1_force_charge": {
+        "name": "Battery force charge request"
+      },
       "grid_status": {
         "name": "Grid"
       },

@@ -39,6 +39,7 @@ REGISTERS: dict[str, dict[str, Any]] = {
     # Battery Version Information (Table 3-3)
     "bms1_version": {"address": 37003, "count": 1, "type": "u16", "static": True}, # bms1_master_version
     "bms1_design_energy": {"address": 37635, "count": 1, "type": "i16", "scale": 0.1, "unit": "Wh", "interval": "slow"},
+    "bms1_force_charge": {"address": 37636, "count": 1, "type": "u16", "interval": "slow"},
 
     "bms1_max_cell_voltage": {"address": 37619, "count": 1, "type": "u16", "scale": 1, "unit": "mV", "interval": "slow"},
     "bms1_min_cell_voltage": {"address": 37620, "count": 1, "type": "u16", "scale": 1, "unit": "mV", "interval": "slow"},

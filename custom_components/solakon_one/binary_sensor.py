@@ -46,6 +46,12 @@ BINARY_SENSOR_ENTITY_DESCRIPTIONS: tuple[SolakonBinarySensorEntityDescription, .
         value_fn=lambda val: val > 0,
     ),
     SolakonBinarySensorEntityDescription(
+        key="bms1_force_charge",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        value_fn=bool,
+    ),
+    SolakonBinarySensorEntityDescription(
         key="meter1_connect_state",
         device_class=BinarySensorDeviceClass.CONNECTIVITY,
         entity_category=EntityCategory.DIAGNOSTIC,

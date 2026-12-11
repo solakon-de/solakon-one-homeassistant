@@ -9,6 +9,12 @@ A complete Home Assistant custom integration for Solakon ONE devices using Modbu
 ## Changelog
 
 ### Latest Version
+**Cold weather:**
+- 🥶 **Battery force charge request** (diagnostic, disabled by default): shows when the
+  BMS asks for a charge to protect the battery from deep discharge (register `37636`).
+- 📖 **Docs**: why Home Assistant control should be off on frosty nights, with an
+  automation that does it, see [Cold Weather](#cold-weather) (#330).
+
 **Backup outlet switch and a tidier device page:**
 - 🔌 **Backup outlet**: a switch turns the backup outlet (EPS) on and off, see
   [Backup Outlet](#backup-outlet). It replaces the `Output` select: EPS and UPS work the
@@ -117,6 +123,8 @@ lifetime counters instead.
 - Battery State of Health (SOH)
 - BMS min/max temperature and min/max cell voltage (diagnostic): the current lowest and
   highest value across all cells, not extremes over a time window
+- Battery force charge request (diagnostic, disabled by default): on while the BMS asks
+  for a charge to keep the battery from deep discharge (register `37636`)
 
 The Solakon ONE has one BMS that covers all connected battery modules, so SoC and SoH
 always describe the whole battery.
@@ -419,6 +427,34 @@ automation:
         target:
           entity_id: switch.solakon_one_home_assistant_control
 ```
+
+### Cold Weather
+
+In winter the battery heater runs from the battery and stops at about 5 % state of
+charge. While Home Assistant control (or the raw remote control) is on, the device does
+not recharge this reserve from the grid. If the cells cool below 0 °C overnight and
+remote control is switched off later, the device first charges the cold battery back to
+5 % from the grid and only then heats it again (#330). Charging lithium cells below 0 °C
+wears them.
+
+Switch Home Assistant control off before the cells get that cold, so the device keeps
+its reserve and heats on its own:
+
+```yaml
+automation:
+  - alias: "Hand the battery back to the device when it gets cold"
+    trigger:
+      - platform: numeric_state
+        entity_id: sensor.solakon_one_battery_min_temperature
+        below: 2
+    action:
+      - service: switch.turn_off
+        target:
+          entity_id: switch.solakon_one_home_assistant_control
+```
+
+`Battery min temperature` is the coldest cell. `Battery force charge request` (disabled
+by default) shows when the BMS asks for a charge to protect the battery.
 
 ### Backup Outlet
 
