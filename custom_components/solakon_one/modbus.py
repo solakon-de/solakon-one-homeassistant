@@ -428,7 +428,7 @@ class SolakonModbusHub:
         return data, read
 
     async def _async_read_static_registers(self) -> None:
-        """Read static registers (device info, versions) once."""
+        """Read static registers (device info) once per connection."""
         if not self._static_batches:
             return
 
