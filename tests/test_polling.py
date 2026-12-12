@@ -42,7 +42,7 @@ def _default_keys():
     }
 
 
-def test_default_entities_read_five_fast_and_four_slow_batches() -> None:
+def test_default_entities_read_five_fast_and_six_slow_batches() -> None:
     keys = _default_keys()
     fast = compute_register_batches(REGISTERS, slow=False, keys=keys)
     slow = compute_register_batches(REGISTERS, slow=True, keys=keys)
@@ -54,7 +54,14 @@ def test_default_entities_read_five_fast_and_four_slow_batches() -> None:
         (46001, 7),
         (46607, 11),
     ]
-    assert _spans(slow) == [(37611, 25), (38801, 1), (38901, 1), (39601, 26)]
+    assert _spans(slow) == [
+        (36001, 3),
+        (37003, 1),
+        (37611, 25),
+        (38801, 1),
+        (38901, 1),
+        (39601, 26),
+    ]
 
 
 def test_gaps_are_bridged_only_inside_verified_spans() -> None:
@@ -69,11 +76,11 @@ def test_gaps_are_bridged_only_inside_verified_spans() -> None:
     assert (49079, 1) in _spans(compute_register_batches(REGISTERS, static=True))
 
 
-def test_versions_are_static() -> None:
-    static = compute_register_batches(REGISTERS, static=True)
-
-    assert (36001, 3) in _spans(static)
-    assert (37003, 1) in _spans(static)
+def test_firmware_versions_are_read_on_the_slow_interval() -> None:
+    """A firmware update changes them while the connection stays up."""
+    for key in ("inverter_version", "pv_version", "bms1_version"):
+        assert REGISTERS[key].get("interval") == "slow"
+        assert not REGISTERS[key].get("static")
 
 
 class _FakeClient:
@@ -81,10 +88,13 @@ class _FakeClient:
 
     def __init__(self) -> None:
         self.reads: list[int] = []
+        # Register values by address, all others read as 0
+        self.values: dict[int, int] = {}
 
     async def read_holding_registers(self, address, count, device_id):
         self.reads.append(address)
-        return SimpleNamespace(isError=lambda: False, registers=[0] * count)
+        registers = [self.values.get(a, 0) for a in range(address, address + count)]
+        return SimpleNamespace(isError=lambda: False, registers=registers)
 
 
 async def test_slow_registers_are_read_once_per_interval(monkeypatch) -> None:
@@ -109,6 +119,22 @@ async def test_slow_registers_are_read_once_per_interval(monkeypatch) -> None:
     now[0] += 1
     await hub.async_read_registers()
     assert 39601 in client.reads
+
+
+async def test_firmware_update_shows_without_reconnect(monkeypatch) -> None:
+    hub = SolakonModbusHub(cast(Any, None), "127.0.0.1", 502, 1, 1)
+    client = _FakeClient()
+    client.values[37003] = 0x0205
+    hub._client = cast(Any, client)
+    hub._static_data = {"model_name": "x"}
+    now = [1000.0]
+    monkeypatch.setattr(modbus.time, "monotonic", lambda: now[0])
+    assert (await hub.async_read_registers())["bms1_version"] == 0x0205
+
+    client.values[37003] = 0x0206
+    now[0] += modbus.SLOW_INTERVAL
+
+    assert (await hub.async_read_registers())["bms1_version"] == 0x0206
 
 
 def test_polled_keys_follow_entity_registry(monkeypatch) -> None:
