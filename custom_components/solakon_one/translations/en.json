@@ -335,6 +335,12 @@
       "message": "{key} was not set because the device did not accept the write to register {address}. Check the connection to the device and the log for the Modbus response."
     }
   },
+  "issues": {
+    "backup_outlet_discharge": {
+      "description": "{name} was set to discharge {power} W. With its battery firmware, the device keeps the grid plug at 800 W by itself: everything above 800 W only reaches the backup outlet, when something is plugged in there. Without a load on the backup outlet, the device discharges at most 800 W.\n\nThe setting stays as it is. Ignore this notice to hide it for good.",
+      "title": "Discharge above 800 W only reaches the backup outlet"
+    }
+  },
   "options": {
     "step": {
       "init": {
@@ -347,12 +353,6 @@
         "description": "Adjust settings for your Solakon ONE device.",
         "title": "Configure options"
       }
-    }
-  },
-  "issues": {
-    "backup_outlet_discharge": {
-      "title": "Discharge above 800 W only reaches the backup outlet",
-      "description": "{name} was set to discharge {power} W. With its battery firmware, the device keeps the grid plug at 800 W by itself: everything above 800 W only reaches the backup outlet, when something is plugged in there. Without a load on the backup outlet, the device discharges at most 800 W.\n\nThe setting stays as it is. Ignore this notice to hide it for good."
     }
   }
 }
