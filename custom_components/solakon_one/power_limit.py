@@ -1,7 +1,9 @@
-"""Discharge power limit for Solakon ONE integration.
+"""Power limits for Solakon ONE integration.
 
-The device must never be commanded to output more than MAX_DISCHARGE_POWER.
-Charging is limited to MAX_CHARGE_POWER.
+Setpoints are limited to what the device can do: MAX_DISCHARGE_POWER when
+discharging, MAX_CHARGE_POWER when charging. The remote power setpoint is the
+total AC output, grid plug and backup outlet together, so it is not limited to
+the 800 W grid feed-in (see backup_outlet_notice).
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ from .remote_control import RemoteControlDirection, decode_remote_control
 
 _LOGGER = logging.getLogger(__name__)
 
-MAX_DISCHARGE_POWER = 800  # W
+MAX_DISCHARGE_POWER = 1200  # W
 MAX_CHARGE_POWER = 1200  # W
 
 # Setpoint that is used as the power command while remote control is active

@@ -160,7 +160,8 @@ async def test_setpoint_is_written_only_while_enabled() -> None:
 
 
 @pytest.mark.parametrize(
-    ("value", "setpoint"), [(1200, 800), (-5000, -1200), (-1200, -1200), (799.6, 800)]
+    ("value", "setpoint"),
+    [(5000, 1200), (1200, 1200), (-5000, -1200), (-1200, -1200), (799.6, 800)],
 )
 def test_setpoint_stays_within_the_limits(value: float, setpoint: int) -> None:
     assert clamp_setpoint(value) == setpoint
@@ -310,9 +311,9 @@ async def test_power_number_shows_and_sets_the_setpoint() -> None:
     assert hub.writes == [("remote_active_power", -700)]
 
 
-def test_power_number_range_is_charge_1200_and_discharge_800() -> None:
+def test_power_number_range_is_1200_in_both_directions() -> None:
     assert CONTROL_POWER_NUMBER_ENTITY_DESCRIPTION.native_min_value == -1200
-    assert CONTROL_POWER_NUMBER_ENTITY_DESCRIPTION.native_max_value == 800
+    assert CONTROL_POWER_NUMBER_ENTITY_DESCRIPTION.native_max_value == 1200
 
 
 async def test_release_switches_remote_control_off_and_keeps_the_state() -> None:
