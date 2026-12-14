@@ -39,7 +39,7 @@ _LOGGER = logging.getLogger(__name__)
 
 # Remote control on, positive power = discharge (bit 1 = 0)
 CONTROL_REGISTER_VALUE = 1
-# Setpoint limits in that direction: charge down to -1200 W, discharge up to 800 W
+# Setpoint limits in that direction: charge down to -1200 W, discharge up to 1200 W
 SETPOINT_MIN, SETPOINT_MAX = cast(
     tuple[int, int], setpoint_range(CONTROL_REGISTER_VALUE)
 )

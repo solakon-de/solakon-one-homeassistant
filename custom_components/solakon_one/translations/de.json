@@ -335,6 +335,12 @@
       "message": "{key} wurde nicht gesetzt, weil das Gerät den Schreibbefehl an Register {address} nicht angenommen hat. Verbindung zum Gerät und im Log die Modbus-Antwort prüfen."
     }
   },
+  "issues": {
+    "backup_outlet_discharge": {
+      "description": "{name} wurde auf {power} W Entladen gestellt. Mit seiner Batterie-Firmware hält das Gerät den Netzstecker selbst bei 800 W: Alles über 800 W erreicht nur die Notstrom-Steckdose, wenn dort etwas angeschlossen ist. Ohne Last an der Notstrom-Steckdose entlädt das Gerät höchstens 800 W.\n\nDie Einstellung bleibt, wie sie ist. Ignoriere diesen Hinweis, um ihn dauerhaft auszublenden.",
+      "title": "Entladen über 800 W erreicht nur die Notstrom-Steckdose"
+    }
+  },
   "options": {
     "step": {
       "init": {

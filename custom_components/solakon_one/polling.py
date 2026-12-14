@@ -5,6 +5,7 @@ from __future__ import annotations
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
+from .backup_outlet_notice import NOTICE_KEYS
 from .binary_sensor import (
     BINARY_SENSOR_ENTITY_DESCRIPTIONS,
     SolakonBinarySensorEntityDescription,
@@ -18,10 +19,12 @@ from .types import SolakonConfigEntry
 
 # Registers read by number entities and the backup outlet switch, and those
 # Home Assistant control keeps up to date: the remote control mode select
-# reads register remote_control, the control also the remaining timeout.
+# reads register remote_control, the control also the remaining timeout. The
+# discharge notice reads its registers on every poll as well.
 CONTROL_KEYS = (
     {d.key for d in NUMBER_ENTITY_DESCRIPTIONS if d.key in REGISTERS}
     | {BACKUP_OUTLET_REGISTER}
+    | set(NOTICE_KEYS)
     | set(REGISTER_KEYS)
 )
 

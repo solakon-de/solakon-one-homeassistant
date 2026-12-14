@@ -9,6 +9,7 @@ from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
+from .backup_outlet_notice import async_watch_discharge
 from .const import DOMAIN, PLATFORMS
 from .control import HomeAssistantControl
 from .coordinator import SolakonDataCoordinator
@@ -45,6 +46,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SolakonConfigEntry) -> b
     control = HomeAssistantControl(hass, hub, coordinator)
     entry.runtime_data = SolakonData(hub=hub, coordinator=coordinator, control=control)
     entry.async_on_unload(control.async_start())
+    entry.async_on_unload(async_watch_discharge(hass, entry.entry_id, coordinator))
 
     async def async_release_on_stop(_: Event) -> None:
         await control.async_release()

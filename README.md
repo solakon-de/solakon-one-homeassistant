@@ -9,6 +9,14 @@ A complete Home Assistant custom integration for Solakon ONE devices using Modbu
 ## Changelog
 
 ### Latest Version
+**Full discharge power for the backup outlet:**
+- 🔋 **Discharge up to 1200 W**: the battery power slider, the raw `Remote active power`
+  and the grid export power limit accept up to 1200 W again (#321, #324). The remote power
+  is the total output of the device, grid plug and backup outlet together, so an 800 W
+  cap also cut the backup outlet to 800 W. On BMS firmware 2.006 or newer, a Repairs
+  notice explains that the device keeps the grid plug at 800 W by itself. See
+  [Discharge power](#discharge-power).
+
 **Cold weather:**
 - 🥶 **Battery force charge request** (diagnostic, disabled by default): shows when the
   BMS asks for a charge to protect the battery from deep discharge (register `37636`).
@@ -390,7 +398,7 @@ Two entities are all you need to control the battery from Home Assistant:
 | Entity | What it does |
 |---|---|
 | **Home Assistant control** (switch) | Off: the device follows its own work mode and the energy plans of the Solakon app. On: it follows the slider below. |
-| **Battery power (+ discharge / - charge)** (number, W) | Positive values discharge (up to 800 W), negative values charge (up to 1200 W), 0 holds the battery. |
+| **Battery power (+ discharge / - charge)** (number, W) | Positive values discharge, negative values charge, both up to 1200 W. 0 holds the battery. See [Discharge power](#discharge-power). |
 
 While the switch is on, the integration keeps the device in remote control on its own:
 it checks the remote control registers on every poll and writes them again where they
@@ -479,7 +487,7 @@ is removed on update; automations that used `select.select_option` on it have to
 - `Minimum SoC OnGrid Control`: Set minimum SoC when grid-connected (0-100%)
 
 **Power Limit**
-- `Grid export power limit`: Maximum power that is exported to the grid (0-800W)
+- `Grid export power limit`: Maximum power that is exported to the grid (0-1200W)
 
 ### Raw Remote Control (advanced)
 
@@ -518,7 +526,22 @@ Energy plans and modes set in the Solakon app (e.g. *Smart meter mode*, *Übersc
 are not visible over Modbus. Settings changed here are applied on the device but are not
 shown in the Solakon app or web portal.
 
-> ⚠️ **Discharge limit**: The integration does not accept discharge settings above 800W, for the grid export power limit, the battery power slider and the raw remote power (whichever sign discharges in the current mode). Before a remote control mode is enabled, the device is read first and a power setpoint above the limit of the new direction is lowered to 800W. Charging up to 1200W is not affected. Values that are already stored on the device, or that are changed outside of Home Assistant (e.g. in the Solakon app), are not corrected.
+### Discharge power
+
+The battery power slider and `Remote active power` set the **total** output of the
+device: what goes out through the grid plug plus what the backup outlet draws. They
+accept up to 1200 W in both directions.
+
+- With battery control unit (BMS) firmware 2.006 or newer, the device keeps the grid
+  plug at 800 W by itself, also under remote control. A setpoint of 1200 W with
+  1000 W on the backup outlet supplies the outlet from the battery and sends only
+  the remaining 200 W to the grid plug; with nothing on the outlet the device stays
+  at 800 W. As soon as the device is told to discharge more than 800 W (by the
+  slider, the raw entities or anything else), a notice under **Settings > Repairs**
+  says so; ignore it there to hide it for good.
+- Older firmware does not limit the grid plug: a setpoint above 800 W is fed into the
+  grid as it is. Where feed-in is limited to 800 W (e.g. balcony systems in Germany),
+  keep the setpoint at 800 W or update the firmware in the Solakon app.
 
 > ⚠️ **Warning**: Modifying these settings can affect your system's operation. Make sure you understand what each setting does before changing it. Some settings may require the device to be in specific modes to take effect.
 
