@@ -410,10 +410,12 @@ switch takes over again on the first poll. The switch and the slider keep their 
 across restarts of Home Assistant.
 
 > ⚠️ If Home Assistant crashes or loses the connection to the device while the switch is
-> on, the device keeps the last power until it is restarted or remote control is switched
-> off (e.g. in the Solakon app by changing the operating mode). The device has a remote
-> control timeout for this case, and the integration keeps it at 10 minutes, but on
-> inverter firmware 2.034 it does not count down.
+> on, the device keeps the last power until remote control is switched off (turn the
+> switch off once the connection is back) or the device is restarted (switched off and on
+> again). Changing the operating mode in the Solakon app does not end remote control
+> (tested December 2026). The device has a remote control timeout for this case, and the
+> integration keeps it at 10 minutes, but on inverter firmware 2.034 it does not count
+> down.
 
 While Home Assistant control is on, the Solakon app's energy plans and modes have no
 effect, and the raw remote control entities below should not be used: the integration
@@ -511,7 +513,8 @@ How the Solakon ONE handles them (December 2026):
   restarts when the timeout is written again. When it reaches 0, the device clears the
   mode and the power and falls back to its work mode and energy plans. On inverter
   firmware 2.034 the countdown does not run (tested December 2026): the remaining time
-  stays at the value written, and remote control stays on.
+  stays at the value written, and remote control stays on until it is switched off or
+  the device is restarted. Changing the work mode does not end it.
 - Recommended order: timeout, mode, power. Refresh the timeout before it runs out;
   the power only needs to be written when it changes.
 - Field reports: the firmware sometimes ignores a write to the mode when the timeout
