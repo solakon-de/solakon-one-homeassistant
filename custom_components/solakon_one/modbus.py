@@ -25,6 +25,7 @@ from .const import (
     REGISTERS,
 )
 from .exceptions import CannotConnect, ReadFailed
+from .models import is_one_pro, max_charge_power, one_pro_design_energy
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -242,6 +243,11 @@ class SolakonModbusHub:
         }
 
     @property
+    def max_charge_power(self) -> int:
+        """Return the rated charge power of the connected model in W."""
+        return max_charge_power(self.device_info)
+
+    @property
     def connected(self) -> bool:
         """Check if client is connected."""
         return self._client is not None and self._client.connected
@@ -436,7 +442,9 @@ class SolakonModbusHub:
         start = time.monotonic()
 
         async with self._lock:
-            self._static_data, _ = await self._async_read_batches(self._static_batches)
+            static_data, _ = await self._async_read_batches(self._static_batches)
+        # A failed batch must not drop what an earlier read found
+        self._static_data = self._static_data | static_data
 
         elapsed = time.monotonic() - start
         _LOGGER.debug(
@@ -459,7 +467,8 @@ class SolakonModbusHub:
             _LOGGER.error("Client not connected for register read")
             return data
 
-        if not self._static_data and self._static_batches:
+        # The model decides on limits and capacity, so it is read until it succeeds
+        if "serial_number" not in self._static_data:
             await self._async_read_static_registers()
 
         async with self._lock:
@@ -496,6 +505,10 @@ class SolakonModbusHub:
         data.update(self._slow_data)
         if self._static_data:
             data.update(self._static_data)
+
+        design_energy = data.get("bms1_design_energy")
+        if design_energy is not None and is_one_pro(self.device_info):
+            data["bms1_design_energy"] = one_pro_design_energy(design_energy)
 
         return data
 

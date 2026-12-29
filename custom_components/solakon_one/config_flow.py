@@ -17,13 +17,13 @@ from homeassistant.helpers import config_validation as cv, selector
 from .const import (
     CONF_DEVICE_ID,
     DEFAULT_DEVICE_ID,
-    DEFAULT_NAME,
     DEFAULT_PORT,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
 )
 from .exceptions import CannotConnect
 from .modbus import get_modbus_hub
+from .models import entry_title
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -113,7 +113,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignore[call
         errors: dict[str, str] = {}
         if user_input is not None:
             try:
-                await validate_input(self.hass, user_input)
+                info = await validate_input(self.hass, user_input)
             except CannotConnect:
                 errors["base"] = "cannot_connect"
             except Exception:
@@ -122,7 +122,9 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignore[call
             else:
                 await self.async_set_unique_id(build_unique_id(user_input))
                 self._abort_if_unique_id_configured()
-                return self.async_create_entry(title=DEFAULT_NAME, data=user_input)
+                return self.async_create_entry(
+                    title=entry_title(info["device_info"]), data=user_input
+                )
 
         return self.async_show_form(
             step_id="user",

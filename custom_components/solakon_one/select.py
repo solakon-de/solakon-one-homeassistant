@@ -115,6 +115,7 @@ class RemoteControlModeSelect(SolakonEntity, SelectEntity):
             self._config_entry.runtime_data.hub,
             await async_fresh_data(self.coordinator),
             register_value,
+            self._config_entry.runtime_data.hub.max_charge_power,
         )
 
         _LOGGER.info(

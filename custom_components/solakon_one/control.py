@@ -28,6 +28,7 @@ from homeassistant.exceptions import HomeAssistantError
 
 from .coordinator import SolakonDataCoordinator
 from .modbus import SolakonModbusHub
+from .models import MAX_CHARGE_POWER
 from .power_limit import (
     async_fresh_data,
     discharge_lock,
@@ -39,10 +40,6 @@ _LOGGER = logging.getLogger(__name__)
 
 # Remote control on, positive power = discharge (bit 1 = 0)
 CONTROL_REGISTER_VALUE = 1
-# Setpoint limits in that direction: charge down to -1200 W, discharge up to 1200 W
-SETPOINT_MIN, SETPOINT_MAX = cast(
-    tuple[int, int], setpoint_range(CONTROL_REGISTER_VALUE)
-)
 # Seconds until the device takes over again when Home Assistant stops
 CONTROL_TIMEOUT = 600
 # The timeout is written again once it has counted down by this many seconds
@@ -115,7 +112,7 @@ class HomeAssistantControl:
         if enabled is not None:
             self.enabled = enabled
         if setpoint is not None:
-            self.setpoint = clamp_setpoint(setpoint)
+            self.setpoint = clamp_setpoint(setpoint, self._hub.max_charge_power)
         if off_pending is not None:
             self._off_pending = off_pending
 
@@ -158,7 +155,7 @@ class HomeAssistantControl:
 
     async def async_set_setpoint(self, value: float) -> None:
         """Set the power: positive discharges, negative charges."""
-        self.setpoint = clamp_setpoint(value)
+        self.setpoint = clamp_setpoint(value, self._hub.max_charge_power)
         if self.enabled:
             # Checked against the device, someone may have changed the direction
             await self._async_sync_fresh()
@@ -292,6 +289,12 @@ class HomeAssistantControl:
             await self._hub.async_write_value("remote_active_power", self.setpoint)
 
 
-def clamp_setpoint(value: float) -> int:
+def control_range(max_charge: int = MAX_CHARGE_POWER) -> tuple[int, int]:
+    """Return the (min, max) setpoint: negative charges, positive discharges."""
+    return cast(tuple[int, int], setpoint_range(CONTROL_REGISTER_VALUE, max_charge))
+
+
+def clamp_setpoint(value: float, max_charge: int = MAX_CHARGE_POWER) -> int:
     """Return the setpoint within the charge and discharge limits."""
-    return int(max(SETPOINT_MIN, min(SETPOINT_MAX, round(value))))
+    minimum, maximum = control_range(max_charge)
+    return int(max(minimum, min(maximum, round(value))))

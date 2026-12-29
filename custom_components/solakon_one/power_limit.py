@@ -1,7 +1,7 @@
 """Power limits for Solakon ONE integration.
 
 Setpoints are limited to what the device can do: MAX_DISCHARGE_POWER when
-discharging, MAX_CHARGE_POWER when charging. The remote power setpoint is the
+discharging, the rated charge power of the model when charging. The remote power setpoint is the
 total AC output, grid plug and backup outlet together, so it is not limited to
 the 800 W grid feed-in (see backup_outlet_notice).
 """
@@ -18,12 +18,12 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .const import DOMAIN, REGISTERS
+from .models import MAX_CHARGE_POWER
 from .remote_control import RemoteControlDirection, decode_remote_control
 
 _LOGGER = logging.getLogger(__name__)
 
 MAX_DISCHARGE_POWER = 1200  # W
-MAX_CHARGE_POWER = 1200  # W
 
 # Setpoint that is used as the power command while remote control is active
 REMOTE_POWER_KEY = "remote_active_power"
@@ -61,13 +61,15 @@ class RegisterWriter(Protocol):
         """Write multiple registers."""
 
 
-def setpoint_range(remote_control_value: object) -> tuple[int, int] | None:
+def setpoint_range(
+    remote_control_value: object, max_charge: int = MAX_CHARGE_POWER
+) -> tuple[int, int] | None:
     """Return the allowed (min, max) of remote_active_power for a remote control value.
 
     Bit 1 of the remote control register only decides which sign discharges
     (2026-12): with bit 1 = 0 positive values discharge and negative ones
     charge, with bit 1 = 1 the other way round. The discharging side is limited
-    to MAX_DISCHARGE_POWER, the charging side to MAX_CHARGE_POWER. An unknown
+    to MAX_DISCHARGE_POWER, the charging side to max_charge. An unknown
     value limits both sides, None means remote control is off.
     """
     if not isinstance(remote_control_value, (int, float)):
@@ -76,22 +78,29 @@ def setpoint_range(remote_control_value: object) -> tuple[int, int] | None:
     if not enabled:
         return None
     if direction == RemoteControlDirection.GENERATION:
-        return (-MAX_CHARGE_POWER, MAX_DISCHARGE_POWER)
-    return (-MAX_DISCHARGE_POWER, MAX_CHARGE_POWER)
+        return (-max_charge, MAX_DISCHARGE_POWER)
+    return (-MAX_DISCHARGE_POWER, max_charge)
 
 
-def power_range(key: str, remote_control_value: object) -> tuple[int, int] | None:
+def power_range(
+    key: str, remote_control_value: object, max_charge: int = MAX_CHARGE_POWER
+) -> tuple[int, int] | None:
     """Return the allowed (min, max) for a power setpoint, None if it is not limited."""
     if key == "grid_export_power_limit":
         return (0, MAX_DISCHARGE_POWER)
     if key == REMOTE_POWER_KEY:
-        return setpoint_range(remote_control_value)
+        return setpoint_range(remote_control_value, max_charge)
     return None
 
 
-def validate_power(key: str, value: float, remote_control_value: object) -> None:
+def validate_power(
+    key: str,
+    value: float,
+    remote_control_value: object,
+    max_charge: int = MAX_CHARGE_POWER,
+) -> None:
     """Raise if the value would allow more than the discharge limit."""
-    limits = power_range(key, remote_control_value)
+    limits = power_range(key, remote_control_value, max_charge)
     if limits is None or limits[0] <= value <= limits[1]:
         return
     raise ServiceValidationError(
@@ -106,7 +115,10 @@ def validate_power(key: str, value: float, remote_control_value: object) -> None
 
 
 async def async_validate_power(
-    coordinator: DataUpdateCoordinator, key: str, value: float
+    coordinator: DataUpdateCoordinator,
+    key: str,
+    value: float,
+    max_charge: int = MAX_CHARGE_POWER,
 ) -> None:
     """Raise if the value would allow more than the discharge limit on the device."""
     limits = power_range(key, None)
@@ -114,7 +126,7 @@ async def async_validate_power(
         # Allowed in every mode
         return
     data = await async_fresh_data(coordinator)
-    validate_power(key, value, data.get("remote_control") if data else None)
+    validate_power(key, value, data.get("remote_control") if data else None, max_charge)
 
 
 def i32_to_words(value: int) -> list[int]:
@@ -124,7 +136,10 @@ def i32_to_words(value: int) -> list[int]:
 
 
 async def async_cap_remote_power(
-    hub: RegisterWriter, data: Mapping[str, Any] | None, remote_control_value: int
+    hub: RegisterWriter,
+    data: Mapping[str, Any] | None,
+    remote_control_value: int,
+    max_charge: int = MAX_CHARGE_POWER,
 ) -> None:
     """Bring the remote power setpoint into the range of a remote control value.
 
@@ -132,7 +147,7 @@ async def async_cap_remote_power(
     because the setpoint may still hold more than the limit from the other
     direction. The data has to come from async_fresh_data.
     """
-    limits = setpoint_range(remote_control_value)
+    limits = setpoint_range(remote_control_value, max_charge)
     if limits is None:
         return
     key = REMOTE_POWER_KEY

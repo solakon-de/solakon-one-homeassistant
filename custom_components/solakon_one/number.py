@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 
 from homeassistant.components.number import (
     NumberEntity,
@@ -22,11 +23,12 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import REGISTERS
-from .control import SETPOINT_MAX, SETPOINT_MIN
+from .control import control_range
 from .entity import SolakonEntity
+from .models import MAX_CHARGE_POWER
 from .power_limit import (
-    MAX_CHARGE_POWER,
     MAX_DISCHARGE_POWER,
+    REMOTE_POWER_KEY,
     async_validate_power,
     discharge_lock,
 )
@@ -128,10 +130,23 @@ CONTROL_POWER_NUMBER_ENTITY_DESCRIPTION = NumberEntityDescription(
     mode=NumberMode.SLIDER,
     device_class=NumberDeviceClass.POWER,
     native_unit_of_measurement=UnitOfPower.WATT,
-    native_min_value=SETPOINT_MIN,  # charging
-    native_max_value=SETPOINT_MAX,  # discharging
+    native_min_value=control_range()[0],  # charging
+    native_max_value=control_range()[1],  # discharging
     native_step=10,
 )
+
+
+def description_for_model(
+    description: NumberEntityDescription, max_charge: int
+) -> NumberEntityDescription:
+    """Return the description with the charge power of the connected model."""
+    if description.key == REMOTE_POWER_KEY:
+        return replace(
+            description, native_min_value=-max_charge, native_max_value=max_charge
+        )
+    if description.key == CONTROL_POWER_NUMBER_ENTITY_DESCRIPTION.key:
+        return replace(description, native_min_value=control_range(max_charge)[0])
+    return description
 
 
 async def async_setup_entry(
@@ -140,14 +155,15 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Solakon ONE number entities."""
-    device_info = config_entry.runtime_data.hub.device_info
+    hub = config_entry.runtime_data.hub
+    device_info = hub.device_info
 
     entities: list[NumberEntity] = []
     entities.extend(
         SolakonNumber(
             config_entry,
             device_info,
-            description,
+            description_for_model(description, hub.max_charge_power),
         )
         for description in NUMBER_ENTITY_DESCRIPTIONS
         # Only create number entities for registers that exist and have rw flag
@@ -157,7 +173,9 @@ async def async_setup_entry(
         ControlPowerNumber(
             config_entry,
             device_info,
-            CONTROL_POWER_NUMBER_ENTITY_DESCRIPTION,
+            description_for_model(
+                CONTROL_POWER_NUMBER_ENTITY_DESCRIPTION, hub.max_charge_power
+            ),
         )
     )
     if entities:
@@ -210,7 +228,12 @@ class SolakonNumber(SolakonEntity, NumberEntity):
 
     async def _async_write_native_value(self, value: float) -> None:
         """Write the value to the device if the discharge limit allows it."""
-        await async_validate_power(self.coordinator, self.entity_description.key, value)
+        await async_validate_power(
+            self.coordinator,
+            self.entity_description.key,
+            value,
+            self._config_entry.runtime_data.hub.max_charge_power,
+        )
 
         _LOGGER.info(f"Setting {self.entity_description.key} to {value}")
         await self._config_entry.runtime_data.hub.async_write_value(
@@ -232,7 +255,7 @@ class SolakonNumber(SolakonEntity, NumberEntity):
 class ControlPowerNumber(SolakonEntity, RestoreNumber):
     """Battery power while Home Assistant controls the device.
 
-    Positive values discharge, negative values charge, both up to 1200 W. The
+    Positive values discharge, negative values charge. The
     value is kept while control is off and applied as soon as the
     home_assistant_control switch is turned on.
     """
