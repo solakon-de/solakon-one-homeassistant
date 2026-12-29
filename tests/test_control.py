@@ -54,6 +54,7 @@ class FakeHub:
 
     def __init__(self, device: dict[str, Any]) -> None:
         self.device = device
+        self.max_charge_power = 1200
         self.writes: list[tuple[str, float]] = []
         self.fail = False
         # Writes the device acknowledges but ignores, like the firmware sometimes does

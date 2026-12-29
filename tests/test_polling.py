@@ -101,7 +101,7 @@ async def test_slow_registers_are_read_once_per_interval(monkeypatch) -> None:
     hub = SolakonModbusHub(cast(Any, None), "127.0.0.1", 502, 1, 1)
     client = _FakeClient()
     hub._client = cast(Any, client)
-    hub._static_data = {"model_name": "x"}
+    hub._static_data = {"model_name": "x", "serial_number": "x"}
     now = [1000.0]
     monkeypatch.setattr(modbus.time, "monotonic", lambda: now[0])
 
@@ -126,7 +126,7 @@ async def test_firmware_update_shows_without_reconnect(monkeypatch) -> None:
     client = _FakeClient()
     client.values[37003] = 0x0205
     hub._client = cast(Any, client)
-    hub._static_data = {"model_name": "x"}
+    hub._static_data = {"model_name": "x", "serial_number": "x"}
     now = [1000.0]
     monkeypatch.setattr(modbus.time, "monotonic", lambda: now[0])
     assert (await hub.async_read_registers())["bms1_version"] == 0x0205
@@ -181,7 +181,7 @@ class _FailingClient(_FakeClient):
 async def test_read_fails_when_no_fast_batch_is_read() -> None:
     hub = SolakonModbusHub(cast(Any, None), "127.0.0.1", 502, 1, 1)
     hub._client = cast(Any, _FailingClient())
-    hub._static_data = {"model_name": "x"}
+    hub._static_data = {"model_name": "x", "serial_number": "x"}
 
     with pytest.raises(ReadFailed):
         await hub.async_read_registers()
@@ -191,7 +191,7 @@ async def test_one_failed_batch_keeps_the_other_values() -> None:
     hub = SolakonModbusHub(cast(Any, None), "127.0.0.1", 502, 1, 1)
     first_batch = hub._dynamic_batches[0]
     hub._client = cast(Any, _FailingClient({first_batch["address"]}))
-    hub._static_data = {"model_name": "x"}
+    hub._static_data = {"model_name": "x", "serial_number": "x"}
 
     data = await hub.async_read_registers()
 
@@ -202,7 +202,7 @@ async def test_one_failed_batch_keeps_the_other_values() -> None:
 async def test_slow_values_expire_when_their_read_keeps_failing(monkeypatch) -> None:
     hub = SolakonModbusHub(cast(Any, None), "127.0.0.1", 502, 1, 1)
     hub._client = cast(Any, _FakeClient())
-    hub._static_data = {"model_name": "x"}
+    hub._static_data = {"model_name": "x", "serial_number": "x"}
     now = [1000.0]
     monkeypatch.setattr(modbus.time, "monotonic", lambda: now[0])
     assert "pv_total_energy" in await hub.async_read_registers()

@@ -1,6 +1,6 @@
 # Solakon ONE Home Assistant Integration
 
-A complete Home Assistant custom integration for Solakon ONE devices using Modbus TCP communication.
+A complete Home Assistant custom integration for the Solakon ONE and Solakon ONE Pro using Modbus TCP communication.
 
 > ⚠️ **IMPORTANT**: This is a Home Assistant **Integration**, not an Add-on.
 > - Do NOT add this as an Add-on repository
@@ -9,6 +9,13 @@ A complete Home Assistant custom integration for Solakon ONE devices using Modbu
 ## Changelog
 
 ### Latest Version
+**Solakon ONE Pro:**
+- 🔋 **Battery capacity**: 2.64 kWh per battery module instead of the 2.11 kWh of the
+  Solakon ONE. The device itself reports 2.11 kWh, so the integration corrects the value.
+- ⚡ **Charge up to 2400 W**: the battery power slider and the raw `Remote active power`
+  accept the rated charge power of the ONE Pro.
+- 🏷️ **Model**: the device page shows `ONE Pro`. Entity IDs stay the same.
+
 **Full discharge power for the backup outlet:**
 - 🔋 **Discharge up to 1200 W**: the battery power slider, the raw `Remote active power`
   and the grid export power limit accept up to 1200 W again (#321, #324). The remote power
@@ -136,6 +143,10 @@ lifetime counters instead.
 
 The Solakon ONE has one BMS that covers all connected battery modules, so SoC and SoH
 always describe the whole battery.
+
+`Battery capacity` counts 2.11 kWh per module on the Solakon ONE and 2.64 kWh on the
+Solakon ONE Pro. The device only reports the number of modules correctly, so an older
+2.11 kWh expansion battery on a ONE Pro also counts as 2.64 kWh.
 
 ### System Information
 - Inverter Temperature (diagnostic)
@@ -398,7 +409,7 @@ Two entities are all you need to control the battery from Home Assistant:
 | Entity | What it does |
 |---|---|
 | **Home Assistant control** (switch) | Off: the device follows its own work mode and the energy plans of the Solakon app. On: it follows the slider below. |
-| **Battery power (+ discharge / - charge)** (number, W) | Positive values discharge, negative values charge, both up to 1200 W. 0 holds the battery. See [Discharge power](#discharge-power). |
+| **Battery power (+ discharge / - charge)** (number, W) | Positive values discharge, negative values charge, both up to 1200 W (Solakon ONE Pro: charge up to 2400 W). 0 holds the battery. See [Discharge power](#discharge-power). |
 
 While the switch is on, the integration keeps the device in remote control on its own:
 it checks the remote control registers on every poll and writes them again where they
@@ -533,7 +544,7 @@ shown in the Solakon app or web portal.
 
 The battery power slider and `Remote active power` set the **total** output of the
 device: what goes out through the grid plug plus what the backup outlet draws. They
-accept up to 1200 W in both directions.
+accept up to 1200 W in both directions. The Solakon ONE Pro charges with up to 2400 W.
 
 - With battery control unit (BMS) firmware 2.006 or newer, the device keeps the grid
   plug at 800 W by itself, also under remote control. A setpoint of 1200 W with

@@ -4,7 +4,8 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DEFAULT_MANUFACTURER, DEFAULT_MODEL, DEFAULT_NAME, DOMAIN
+from .const import DEFAULT_MANUFACTURER, DEFAULT_NAME, DOMAIN
+from .models import model_name
 from .types import SolakonConfigEntry
 
 
@@ -31,7 +32,7 @@ class SolakonEntity(CoordinatorEntity, Entity):
             identifiers={(DOMAIN, self._config_entry.entry_id)},
             name=self._config_entry.data.get("name", DEFAULT_NAME),
             manufacturer=DEFAULT_MANUFACTURER,
-            model=DEFAULT_MODEL,
+            model=model_name(device_info),
             model_id=device_info.get("model"),
             sw_version=device_info.get("version"),
             serial_number=device_info.get("serial_number"),

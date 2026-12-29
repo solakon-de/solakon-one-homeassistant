@@ -56,6 +56,7 @@ def make_entry(data: dict[str, Any], device: dict[str, Any] | None = None) -> Ma
         coordinator.data = dict(registers)
 
     coordinator.async_refresh = AsyncMock(side_effect=refresh)
+    entry.runtime_data.hub.max_charge_power = 1200
     entry.runtime_data.hub.async_write_register = AsyncMock(return_value=True)
     entry.runtime_data.hub.async_write_registers = AsyncMock(return_value=True)
     # The real write path encodes the value and calls the two mocks above
